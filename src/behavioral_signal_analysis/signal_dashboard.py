@@ -80,6 +80,10 @@ PAGE = r"""<!doctype html>
         <video id="video" controls playsinline preload="metadata" src="/video"></video>
       </div>
       <div id="subtitle" class="live-status" style="font-size:18px;text-align:center;min-height:56px"></div>
+      <div class="detection-stats" aria-label="Current audio and body measurements">
+        <div class="stat-total"><div class="stat-kicker">Current measurements</div><div class="note">One-second audio window</div></div>
+        <div id="measurement-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;flex:1"></div>
+      </div>
       <div id="live-status" class="live-status">Loading frame signals…</div>
       <div class="note">Counts include candidate intervals whose onset has passed. Candidate events are model observations; transcript timing is approximate.</div>
     </section>
@@ -96,6 +100,26 @@ PAGE = r"""<!doctype html>
     const totalEl = document.getElementById('detection-total');
     const typeStats = document.getElementById('detection-types');
     const countElements = new Map();
+    const measurementElements = new Map();
+    const measurementSpecs = [['pitch_hz','Pitch',' Hz'],['pitch_std_hz','Pitch variation',' Hz'],['rms_dbfs','Audio level',' dBFS'],['words_per_second','Words / second',''],['shoulder_angle_deg','Shoulder angle','°'],['torso_lean_deg','Torso lean','°']];
+    function initMeasurements() {
+      const container=document.getElementById('measurement-stats');
+      for (const [key,label,unit] of measurementSpecs) {
+        const card=document.createElement('div');card.className='stat-type';
+        const title=document.createElement('span');title.textContent=label;
+        const value=document.createElement('strong');value.textContent='—';
+        card.append(title,value);container.append(card);measurementElements.set(key,{value,unit});
+      }
+    }
+    function updateMeasurements(seconds) {
+      const t=seconds*1000;
+      const audio=(data.acoustic||[]).find(r=>r.start_ms<=t && t<r.end_ms) || {};
+      const poses=data.body_pose||[];
+      let lo=0,hi=poses.length;
+      while(lo<hi){const mid=(lo+hi)>>1;if(poses[mid].timestamp_ms<=t)lo=mid+1;else hi=mid;}
+      const pose=lo && t-poses[lo-1].timestamp_ms<300 ? poses[lo-1] : {};
+      for(const [key,entry] of measurementElements){const v=audio[key] ?? pose[key];entry.value.textContent=Number.isFinite(v)?v.toFixed(1)+entry.unit:'—';}
+    }
     const liveStatus = document.getElementById('live-status');
     let data = null;
     function initStats() {
@@ -230,6 +254,7 @@ PAGE = r"""<!doctype html>
       frameIndex = nearestFrame(seconds);
       const frame = data.frames[frameIndex];
       updateStats(seconds);
+      updateMeasurements(seconds);
       const segment = (data.transcript || []).find(s => seconds*1000 >= s.start_ms && seconds*1000 < s.end_ms);
       document.getElementById('subtitle').textContent = segment ? segment.text : '';
 
@@ -260,6 +285,7 @@ PAGE = r"""<!doctype html>
     fetch('/api/data').then(response=>{ if(!response.ok) throw new Error('Could not load analysis data'); return response.json(); }).then(payload=>{
       data=payload;
       initStats();
+      initMeasurements();
       document.getElementById('filename').textContent=`${data.subject_name} · ${data.video_file}`;
       video.addEventListener('timeupdate',()=>updateAt(video.currentTime));
       video.addEventListener('seeking',()=>updateAt(video.currentTime,true));
@@ -340,12 +366,20 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
 
     video_output_dir = frame_signal_path.parents[2]
     transcript, words = [], []
-    for candidate in sorted((video_output_dir / 'audio').glob('*/manifest.json'), reverse=True):
+    for candidate in sorted((video_output_dir / 'audio').glob('*/manifest.json'), key=lambda p: p.stat().st_mtime, reverse=True):
         manifest = json.loads(candidate.read_text())
         if manifest.get('video_sha256') == video_sha256:
             transcript = pq.read_table(candidate.parent / 'transcript.parquet').to_pylist()
             words = pq.read_table(candidate.parent / 'words.parquet').to_pylist()
             break
+    def latest_measurements(stage, filename, columns):
+        for candidate in sorted((video_output_dir / stage).glob('*/manifest.json'), key=lambda p:p.stat().st_mtime, reverse=True):
+            manifest=json.loads(candidate.read_text())
+            if manifest.get('video_sha256')==video_sha256:
+                return pq.read_table(candidate.parent / filename, columns=columns).to_pylist()
+        return []
+    acoustic=latest_measurements('acoustic','acoustic_features.parquet', ['start_ms','end_ms','pitch_hz','pitch_std_hz','rms_dbfs','words_per_second'])
+    body_pose=latest_measurements('body_pose','pose_landmarks.parquet', ['timestamp_ms','shoulder_angle_deg','torso_lean_deg','left_wrist_speed','right_wrist_speed'])
     frames = []
     for row in signal_rows:
         frame_index = int(row["frame_index"])
@@ -375,6 +409,8 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
         "events": events,
         "transcript": transcript,
         "words": words,
+        "acoustic": acoustic,
+        "body_pose": body_pose,
     }
     return data, video_path
 

@@ -98,13 +98,14 @@ def extract_video_landmarks(
         capture.release()
         raise RuntimeError("Could not read frame rate or frame count from this video.")
 
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     video_output_dir = (
         Path(output_dir).expanduser()
         / identity["subject_slug"]
         / "videos"
         / video_id
     )
+    from behavioral_signal_analysis.run_retention import new_run_id
+    run_id = new_run_id(video_output_dir / 'face_landmarks')
     destination_dir = video_output_dir / "face_landmarks" / run_id
     destination_dir.mkdir(parents=True, exist_ok=True)
     output_path = destination_dir / "landmarks.parquet"

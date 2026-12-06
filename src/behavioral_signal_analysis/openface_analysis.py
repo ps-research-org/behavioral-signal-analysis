@@ -60,7 +60,8 @@ def main() -> None:
                 index += 1
     finally:
         capture.release()
-    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    from .run_retention import new_run_id
+    run_id = new_run_id(analysis.parents[2] / 'openface')
     output = analysis.parents[2] / 'openface' / run_id
     output.mkdir(parents=True, exist_ok=False)
     schema = pa.schema([('frame_index',pa.int64()),('timestamp_ms',pa.int64()),

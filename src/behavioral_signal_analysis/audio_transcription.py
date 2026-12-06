@@ -25,7 +25,8 @@ def main() -> None:
         raise SystemExit('Run the facial signal notebook first.')
     analysis = args.analysis or files[0]
     _, video = load_dashboard_data(analysis)
-    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    from .run_retention import new_run_id
+    run_id = new_run_id(analysis.parents[2] / 'audio')
     destination = analysis.parents[2] / 'audio' / run_id
     model = WhisperModel(args.model, device='cpu', compute_type='int8')
     segments, info = model.transcribe(str(video), word_timestamps=True, vad_filter=True)

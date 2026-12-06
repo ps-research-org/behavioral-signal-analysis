@@ -306,7 +306,10 @@ def explore_blendshape_events(
     source_video_relative_path = rows[0].get("source_video_relative_path") or (
         f"{subject_name}/{video_file}"
     )
-    expression_run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    destination = (Path(output_dir).expanduser() if output_dir is not None else
+                   next(p.parent for p in source_path.parents if p.name == 'face_landmarks') / 'expression_signals')
+    from behavioral_signal_analysis.run_retention import new_run_id
+    expression_run_id = new_run_id(destination)
     from .head_motion import measure_head_motion
     head_rows, head_events = measure_head_motion(source_path, fps)
     events.extend(head_events)

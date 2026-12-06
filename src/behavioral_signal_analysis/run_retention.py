@@ -2,23 +2,49 @@
 
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 
 SUBJECTS_ROOT = Path(__file__).resolve().parents[2] / 'data' / 'processed' / 'subjects'
-RUN_ID = re.compile(r'\d{8}T\d{12}Z')
+RUN_ID = re.compile(r'(?:\d{8}T\d{12}Z|\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}(?:_\d{6})?)')
 STAGE_FILES = {
     'face_landmarks': {'landmarks.parquet', 'landmarks.parquet.tmp'},
     'expression_signals': {'frame_signals.parquet', 'candidate_events.parquet', 'head_motion.parquet'},
     'audio': {'transcript.parquet', 'words.parquet', 'timeline.parquet', 'manifest.json'},
     'openface': {'action_units.parquet', 'manifest.json'},
+    'acoustic': {'acoustic_features.parquet', 'speech_metrics.parquet', 'manifest.json'},
+    'body_pose': {'pose_landmarks.parquet', 'manifest.json'},
+    'wav2vec2': {'embeddings.parquet', 'manifest.json'},
+    'hubert': {'embeddings.parquet', 'manifest.json'},
+    'combined': {'timeline.parquet', 'manifest.json'},
 }
 REQUIRED_FILES = {
     'face_landmarks': {'landmarks.parquet'},
     'expression_signals': {'frame_signals.parquet', 'candidate_events.parquet'},
     'audio': {'transcript.parquet', 'words.parquet', 'timeline.parquet', 'manifest.json'},
     'openface': {'action_units.parquet', 'manifest.json'},
+    'acoustic': {'acoustic_features.parquet', 'speech_metrics.parquet', 'manifest.json'},
+    'body_pose': {'pose_landmarks.parquet', 'manifest.json'},
+    'wav2vec2': {'embeddings.parquet', 'manifest.json'},
+    'hubert': {'embeddings.parquet', 'manifest.json'},
+    'combined': {'timeline.parquet', 'manifest.json'},
 }
+
+
+def new_run_id(stage: Path) -> str:
+    now = datetime.now(timezone.utc)
+    base = now.strftime('%Y_%m_%d_%H_%M_%S')
+    return base if not (stage / base).exists() else now.strftime('%Y_%m_%d_%H_%M_%S_%f')
+
+
+def run_time(value: str) -> datetime:
+    for fmt in ('%Y_%m_%d_%H_%M_%S_%f', '%Y_%m_%d_%H_%M_%S', '%Y%m%dT%H%M%S%fZ'):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            pass
+    raise ValueError(f'Unrecognized run ID: {value}')
 
 
 def prune_previous_runs(keep: Path) -> int:
@@ -37,8 +63,8 @@ def prune_previous_runs(keep: Path) -> int:
         return 0
     removed = 0
     for candidate in sorted(keep.parent.iterdir()):
-        if (candidate == keep or candidate.name >= keep.name or
-                candidate.is_symlink() or not candidate.is_dir() or not RUN_ID.fullmatch(candidate.name)):
+        if (candidate == keep or candidate.is_symlink() or not candidate.is_dir() or
+                not RUN_ID.fullmatch(candidate.name) or run_time(candidate.name) >= run_time(keep.name)):
             continue
         files = list(candidate.iterdir())
         if any(f.is_symlink() or not f.is_file() or f.name not in STAGE_FILES[stage] for f in files):

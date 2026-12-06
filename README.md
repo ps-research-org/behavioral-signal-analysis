@@ -53,6 +53,22 @@ New landmark runs use `face_landmarks/<run_id>/landmarks.parquet`. Existing land
 
 ## Additional model evaluation
 
+### Acoustic, body and combined analysis
+
+Install the acoustic libraries with `uv sync --group notebook --group audio --group acoustic`. Run the modules below with `uv run --group notebook --group audio --group acoustic python -m behavioral_signal_analysis.<module> --analysis <path-to-frame_signals.parquet>`:
+
+- `acoustic_analysis`: openSMILE eGeMAPS low-level descriptors (pitch, jitter, shimmer, formants, spectral measures), Parselmouth pitch, Librosa MFCCs, RMS level, spectral entropy, and transcript timing/fillers. Reports one-second windows and clip medians; anonymous speaker baselines are included if diarized words are available. Pitch is missing when unvoiced; the audio level is recording-relative.
+- `body_pose_analysis`: MediaPipe Pose Landmarker Lite; save the model from the [official documentation](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) as `data/models/pose_landmarker_lite.task`. Stores visible body landmarks, shoulder/torso orientation proxies and wrist movement measures at approximately 10 samples per second.
+- `multimodal_timeline`: joins facial candidate event counts, body measures, acoustic measurements and words on a shared one-second timeline. The SQL definition `multimodal_windows.sql` is ready for eventual ingestion, but no database upload is performed.
+
+The review dashboard shows current audio and body measurements below the subtitles. All new runs use `YYYY_MM_DD_HH_MM_SS` (UTC), with microseconds appended only if needed to avoid collisions.
+
+### Optional neural speech representations
+
+Install with `uv sync --group notebook --group audio --group acoustic --group neural`, then run `uv run --group neural --group audio --group notebook python -m behavioral_signal_analysis.speech_embeddings --model wav2vec2 --analysis <path-to-frame_signals.parquet>` (or `--model hubert`). The [Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) and [HuBERT](https://huggingface.co/docs/transformers/model_doc/hubert) base models produce pooled raw speech vectors for two-second windows, without a classifier. They are not interpreted by the dashboard.
+
+Acoustic and body measurements are descriptive signals. Their variation can reflect recording conditions, speech content, posture and other factors; they are not validated deception or mental-state labels.
+
 The optional `behavioral_signal_analysis.openface_analysis` module provides a separate path for [OpenFace 3.0](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0) action-unit measurements. Install the upstream `openface-test` package and obtain the official `Alignment_RetinaFace.pth` and `MTL_backbone.pth` weights in a compatible environment, then run the module with `--weights /path/to/weights`. It saves raw output vectors and frame timestamps to `openface/<run_id>/action_units.parquet`; the manifest records weights hashes. This experimental adapter requires validation against the upstream package before use. Compare model outputs with manually annotated observable movements before assigning named action units or reporting accuracy.
 
 Reusable notebook helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The playback and analysis notebooks do not use the SQLite registry, upload video data, or write to Databricks.
