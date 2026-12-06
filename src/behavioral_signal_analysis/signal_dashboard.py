@@ -18,7 +18,7 @@ import pyarrow.parquet as pq
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_SUBJECTS_DIR = PROJECT_ROOT / "data" / "processed" / "subjects"
 SOURCE_VIDEO_DIR = PROJECT_ROOT / "data" / "source_videos"
-SIGNALS = ("jaw_open", "mouth_smile", "mouth_frown", "brow_down", "eye_blink")
+SIGNALS = ("jaw_open", "mouth_smile", "mouth_frown", "brow_down", "eye_blink", "eye_squint", "brow_raise", "brow_asymmetry", "lip_press", "lip_pucker", "mouth_corner", "jaw_lateral", "nose_wrinkle")
 
 
 PAGE = r"""<!doctype html>
@@ -26,7 +26,7 @@ PAGE = r"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Signal Activity Review</title>
+  <title>Behavioral Signal Review</title>
   <style>
     :root { color-scheme: dark; --bg:#101217; --panel:#191d25; --line:#2b303a; --muted:#a2a9b6; --accent:#87d7ca; --orange:#ffb263; }
     * { box-sizing:border-box; }
@@ -34,9 +34,13 @@ PAGE = r"""<!doctype html>
     header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 24px; border-bottom:1px solid var(--line); }
     h1 { margin:0; font-size:19px; font-weight:650; }
     .filename { color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
-    .activity { min-width:190px; padding:9px 15px; border:1px solid #35514e; background:#1b2928; border-radius:12px; text-align:right; }
-    .activity-label { color:var(--accent); font-size:11px; text-transform:uppercase; letter-spacing:.09em; }
-    #activity-score { font-size:28px; font-weight:700; line-height:1.05; margin-top:3px; }
+    .detection-stats { display:flex; gap:12px; align-items:stretch; margin-bottom:14px; }
+    .stat-total { flex:0 0 130px; padding:11px 14px; border:1px solid #35514e; background:#1b2928; border-radius:10px; }
+    .stat-kicker { color:var(--accent); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+    #detection-total { font-size:32px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
+    #detection-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; flex:1; min-width:0; max-height:110px; overflow:auto; }
+    .stat-type { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 9px; background:#202630; border:1px solid var(--line); border-radius:8px; font-size:11px; }
+    .stat-type strong { color:var(--accent); font-size:15px; font-variant-numeric:tabular-nums; }
     main { display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:18px; padding:18px; max-width:1700px; margin:auto; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
     .video-panel { padding:14px; }
@@ -64,19 +68,20 @@ PAGE = r"""<!doctype html>
 </head>
 <body>
   <header>
-      <div><h1>Signal Activity Review</h1><div id="filename" class="filename">Loading local analysis…</div></div>
-    <div class="activity" title="One-second mean of the selected smoothed blendshape scores, scaled to 0–100. Descriptive signal index only.">
-      <div class="activity-label">Signal Activity</div><div id="activity-score">—</div>
-    </div>
+      <div><h1>Behavioral Signal Review</h1><div id="filename" class="filename">Loading local analysis…</div></div>
   </header>
   <main>
     <section class="panel video-panel">
+      <div class="detection-stats" aria-label="Detections through current video position">
+        <div class="stat-total"><div class="stat-kicker">Total detections</div><div id="detection-total">0</div></div>
+        <div id="detection-types"></div>
+      </div>
       <div class="video-stage">
         <video id="video" controls playsinline preload="metadata" src="/video"></video>
-        <div id="overlay"></div>
       </div>
+      <div id="subtitle" class="live-status" style="font-size:18px;text-align:center;min-height:56px"></div>
       <div id="live-status" class="live-status">Loading frame signals…</div>
-      <div class="note">Signal Activity is the one-second mean of selected smoothed model scores, scaled 0–100. Brief green shades mark approximate face-relative regions. Event labels name the measured signal; none of these is an emotion or deception judgment.</div>
+      <div class="note">Counts include candidate intervals whose onset has passed. Candidate events are model observations; transcript timing is approximate.</div>
     </section>
     <aside class="panel">
       <div class="aside-head"><h2>Signal event stream</h2><p>Newest detections appear first; earlier events move down.</p></div>
@@ -84,14 +89,34 @@ PAGE = r"""<!doctype html>
     </aside>
   </main>
   <script>
-    const labels = {jaw_open:'Jaw open',mouth_smile:'Mouth smile',mouth_frown:'Mouth frown',brow_down:'Brow down',eye_blink:'Eye blink'};
+    const labels = {jaw_open:'Jaw opening',mouth_smile:'Lip corners raised',mouth_frown:'Lip corners lowered',brow_down:'Brow lowering',rapid_blinks:'Rapid blink sequence',prolonged_eye_closure:'Prolonged eye closure',eye_squint:'Eye squint',brow_raise:'Brow raise',brow_asymmetry:'Asymmetric brow movement',lip_press:'Lip compression',lip_pucker:'Lip pursing',mouth_corner:'Mouth corner movement',jaw_lateral:'Lateral jaw movement',nose_wrinkle:'Nose wrinkle',gaze_left:'Estimated gaze left',gaze_right:'Estimated gaze right',gaze_up:'Estimated gaze up',gaze_down:'Estimated gaze down',rapid_gaze_shift:'Rapid eye-direction shift',head_turn_left:'Head turn (screen left)',head_turn_right:'Head turn (screen right)',head_pitch_up:'Head raised',head_pitch_down:'Head lowered',head_tilt_left:'Head tilt (screen left)',head_tilt_right:'Head tilt (screen right)'};
     const video = document.getElementById('video');
     const overlay = document.getElementById('overlay');
     const eventFeed = document.getElementById('event-feed');
-    const activityEl = document.getElementById('activity-score');
+    const totalEl = document.getElementById('detection-total');
+    const typeStats = document.getElementById('detection-types');
+    const countElements = new Map();
     const liveStatus = document.getElementById('live-status');
     let data = null;
+    function initStats() {
+      for (const signal of [...new Set([...Object.keys(labels), ...data.events.map(e=>e.signal)])]) {
+        const card=document.createElement('div'); card.className='stat-type';
+        const label=document.createElement('span'); label.textContent=labels[signal] || signal;
+        const value=document.createElement('strong'); value.textContent='0';
+        card.append(label,value); typeStats.appendChild(card); countElements.set(signal,value);
+      }
+    }
+    function updateStats(seconds) {
+      const counts=new Map(); let total=0;
+      for (const event of data.events) {
+        if (event.start_ms > seconds*1000) break;
+        total++; counts.set(event.signal,(counts.get(event.signal)||0)+1);
+      }
+      totalEl.textContent=String(total);
+      for(const [signal,value] of countElements) value.textContent=String(counts.get(signal)||0);
+    }
     let frameIndex = 0;
+    const seenEvents = new Set();
     let overlaySignature = '';
     let shadeElements = [];
     let popupGeneration = 0;
@@ -128,6 +153,7 @@ PAGE = r"""<!doctype html>
     }
 
     function renderOverlay(frame, event) {
+      if (!overlay) return;
       const signature = event ? `${event.signal}:${event.start_ms}:${popupGeneration}` : '';
       if (signature !== overlaySignature) {
         overlay.replaceChildren();
@@ -157,11 +183,21 @@ PAGE = r"""<!doctype html>
     }
 
     function addToEventFeed(event) {
+      const key = `${event.signal}:${event.start_ms}`;
+      if (seenEvents.has(key)) return;
+      seenEvents.add(key);
       const item = document.createElement('article'); item.className='feed-item';
       const name = document.createElement('div'); name.className='feed-name'; name.textContent=labels[event.signal] || event.signal;
       const time = document.createElement('div'); time.className='feed-time'; time.textContent=`${(event.start_ms/1000).toFixed(2)} s · duration ${event.duration_seconds.toFixed(2)} s`;
       const meta = document.createElement('div'); meta.className='feed-meta'; meta.textContent=`Peak signal ${Math.round(event.peak_score*100)} / 100 · ${event.peak_category}`;
       item.append(name,time,meta);
+      const context = document.createElement('div'); context.className='feed-meta';
+      const speech = event.speech_context;
+      context.textContent = speech ? `${speech.label}: ${speech.text} · ${speech.gap_seconds.toFixed(2)}s before onset` : 'No preceding transcript available';
+      item.append(context);
+      if (event.blink_count > 1) { const count = document.createElement('div'); count.className='feed-meta'; count.textContent=`${event.blink_count} closures in sequence`; item.append(count); }
+      item.style.cursor='pointer';
+      item.addEventListener('click',()=>{video.currentTime=speech ? speech.start_ms/1000 : Math.max(0,event.start_ms/1000-5); video.play();});
       const placeholder = eventFeed.querySelector('.empty');
       if (placeholder) placeholder.remove();
       eventFeed.prepend(item);
@@ -193,15 +229,9 @@ PAGE = r"""<!doctype html>
       if (!data || !data.frames.length) return;
       frameIndex = nearestFrame(seconds);
       const frame = data.frames[frameIndex];
-      const trailingStart = Math.max(0, seconds - 1);
-      const samples = [];
-      for (let i = frameIndex; i >= 0 && data.frames[i].t >= trailingStart; i--) {
-        const item = data.frames[i];
-        if (!item.face) continue;
-        for (const value of Object.values(item.signals)) if (Number.isFinite(value)) samples.push(value);
-      }
-      if (frame.face && samples.length) activityEl.textContent = `${Math.round(100 * samples.reduce((a,b)=>a+b,0) / samples.length)} / 100`;
-      else activityEl.textContent = '—';
+      updateStats(seconds);
+      const segment = (data.transcript || []).find(s => seconds*1000 >= s.start_ms && seconds*1000 < s.end_ms);
+      document.getElementById('subtitle').textContent = segment ? segment.text : '';
 
       const previousTime = lastPlaybackTime;
       const isSeek = wasSeek || (previousTime !== null && Math.abs(seconds - previousTime) > 0.75);
@@ -215,7 +245,7 @@ PAGE = r"""<!doctype html>
       }
       if (triggered.length) {
         triggered.sort((a,b)=>b.peak_score-a.peak_score);
-        showDetection(triggered[0]);
+        triggered.reverse().forEach(showDetection);
       } else if (isSeek) {
         clearHighlight();
       }
@@ -229,6 +259,7 @@ PAGE = r"""<!doctype html>
 
     fetch('/api/data').then(response=>{ if(!response.ok) throw new Error('Could not load analysis data'); return response.json(); }).then(payload=>{
       data=payload;
+      initStats();
       document.getElementById('filename').textContent=`${data.subject_name} · ${data.video_file}`;
       video.addEventListener('timeupdate',()=>updateAt(video.currentTime));
       video.addEventListener('seeking',()=>updateAt(video.currentTime,true));
@@ -308,18 +339,13 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
         )
 
     video_output_dir = frame_signal_path.parents[2]
-    landmark_dir = video_output_dir / "face_landmarks"
-    landmark_path = None
-    for candidate in sorted(landmark_dir.glob("*.parquet"), reverse=True):
-        hashes = pq.read_table(candidate, columns=["video_sha256"]).slice(0, 1)
-        if hashes.num_rows and hashes.column("video_sha256")[0].as_py() == video_sha256:
-            landmark_path = candidate
+    transcript, words = [], []
+    for candidate in sorted((video_output_dir / 'audio').glob('*/manifest.json'), reverse=True):
+        manifest = json.loads(candidate.read_text())
+        if manifest.get('video_sha256') == video_sha256:
+            transcript = pq.read_table(candidate.parent / 'transcript.parquet').to_pylist()
+            words = pq.read_table(candidate.parent / 'words.parquet').to_pylist()
             break
-    if landmark_path is None:
-        raise FileNotFoundError("Could not find the matching full-video landmark Parquet file.")
-
-    landmark_table = pq.read_table(landmark_path, columns=["frame_index", "face_landmarks"])
-    bounds_by_frame = _face_bounds(landmark_table.to_pylist())
     frames = []
     for row in signal_rows:
         frame_index = int(row["frame_index"])
@@ -327,7 +353,6 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
             {
                 "t": int(row["timestamp_ms"]) / 1000,
                 "face": bool(row["face_detected"]),
-                "bounds": bounds_by_frame.get(frame_index),
                 "signals": {
                     signal: row.get(f"{signal}_score_smoothed")
                     for signal in SIGNALS
@@ -335,7 +360,11 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
             }
         )
     events = pq.read_table(event_path).to_pylist()
+    events = [event for event in events if event['signal'] != 'eye_blink']
     events.sort(key=lambda event: (event["start_ms"], event["signal"]))
+    from .speech_context import preceding_speech
+    for event in events:
+        event['speech_context'] = preceding_speech(words, event['start_ms'])
     data = {
         "video_file": video_file,
         "subject_id": subject_id,
@@ -344,6 +373,8 @@ def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
         "video_id": video_id,
         "frames": frames,
         "events": events,
+        "transcript": transcript,
+        "words": words,
     }
     return data, video_path
 
@@ -440,6 +471,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Review a local video with synchronized signal overlays.")
     parser.add_argument("--port", type=int, default=8765, help="Local web server port (default: 8765).")
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically.")
+    parser.add_argument("--analysis", type=Path, help="Select a specific frame_signals.parquet file.")
     arguments = parser.parse_args()
 
     frame_files = sorted(
@@ -447,11 +479,11 @@ def main() -> None:
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
-    if not frame_files:
+    if not frame_files and arguments.analysis is None:
         raise FileNotFoundError(
             f"No frame signal outputs found in {PROCESSED_SUBJECTS_DIR}. Run notebook 03 first."
         )
-    payload, video_path = load_dashboard_data(frame_files[0])
+    payload, video_path = load_dashboard_data(arguments.analysis or frame_files[0])
     _DashboardHandler.payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     _DashboardHandler.video_path = video_path
 

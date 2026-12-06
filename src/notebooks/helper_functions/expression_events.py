@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -15,7 +16,50 @@ DEFAULT_SIGNAL_GROUPS = {
     "mouth_frown": ("mouthFrownLeft", "mouthFrownRight"),
     "brow_down": ("browDownLeft", "browDownRight"),
     "eye_blink": ("eyeBlinkLeft", "eyeBlinkRight"),
+    "eye_squint": ("eyeSquintLeft", "eyeSquintRight"),
+    "brow_raise": ("browInnerUp", "browOuterUpLeft", "browOuterUpRight"),
+    "brow_asymmetry": ("browOuterUpLeft", "browOuterUpRight"),
+    "lip_press": ("mouthPressLeft", "mouthPressRight"),
+    "lip_pucker": ("mouthPucker",),
+    "mouth_corner": ("mouthLeft", "mouthRight", "mouthDimpleLeft", "mouthDimpleRight"),
+    "jaw_lateral": ("jawLeft", "jawRight"),
+    "nose_wrinkle": ("noseSneerLeft", "noseSneerRight"),
+    "gaze_left": ("eyeLookOutLeft", "eyeLookInRight"),
+    "gaze_right": ("eyeLookInLeft", "eyeLookOutRight"),
+    "gaze_up": ("eyeLookUpLeft", "eyeLookUpRight"),
+    "gaze_down": ("eyeLookDownLeft", "eyeLookDownRight"),
 }
+
+MINIMUM_DURATIONS = {"lip_press": 0.5, "eye_blink": 0.06,
+                     "gaze_left": 0.10, "gaze_right": 0.10,
+                     "gaze_up": 0.10, "gaze_down": 0.10}
+
+
+def summarize_eye_events(events, timestamps_ms, valid, *, slow_seconds=0.5,
+                         cluster_gap_ms=750, minimum_blinks=3):
+    """Group distinct short closures; preserve longer closures as separate candidates."""
+    result, cluster = [], []
+    def flush():
+        if len(cluster) >= minimum_blinks:
+            peak = max(cluster, key=lambda e: e['peak_score'])
+            result.append({**peak, 'signal': 'rapid_blinks', 'start_ms': cluster[0]['start_ms'],
+                           'end_ms': cluster[-1]['end_ms'], 'blink_count': len(cluster),
+                           'duration_seconds': (cluster[-1]['end_ms']-cluster[0]['start_ms'])/1000})
+        cluster.clear()
+    for event in events:
+        if event['duration_seconds'] >= slow_seconds:
+            flush()
+            result.append({**event, 'signal': 'prolonged_eye_closure', 'blink_count': 1})
+            continue
+        if cluster:
+            previous = cluster[-1]['end_ms']
+            gap = event['start_ms'] - previous
+            missing = any(not v for t,v in zip(timestamps_ms,valid) if previous < t < event['start_ms'])
+            if gap > cluster_gap_ms or missing:
+                flush()
+        cluster.append(event)
+    flush()
+    return result
 
 
 def _smooth_valid_runs(values: list[float | None], window_frames: int) -> list[float | None]:
@@ -113,7 +157,6 @@ def explore_blendshape_events(
     are not validated expression labels or emotion classifications.
     """
     source_path = Path(input_path).expanduser().resolve(strict=True)
-    destination = Path(output_dir).expanduser()
     groups = signal_groups or DEFAULT_SIGNAL_GROUPS
     if smoothing_window_seconds < 0 or minimum_event_duration_seconds < 0:
         raise ValueError("Smoothing and minimum event duration must be non-negative.")
@@ -191,6 +234,14 @@ def explore_blendshape_events(
             present = [(category, scores[category]) for category in members if category in scores]
             if detected and present:
                 category, value = max(present, key=lambda item: item[1])
+                if signal.startswith('gaze_'):
+                    if len(present) != len(members) or max(scores.get('eyeBlinkLeft', 0), scores.get('eyeBlinkRight', 0)) >= 0.5:
+                        raw_signals[signal].append(None)
+                        peak_categories[signal].append(None)
+                        continue
+                    value = sum(v for _, v in present) / len(present)
+                if signal == 'brow_asymmetry' and len(present) == 2:
+                    value = abs(present[0][1] - present[1][1])
                 raw_signals[signal].append(value)
                 peak_categories[signal].append(category)
             else:
@@ -204,19 +255,23 @@ def explore_blendshape_events(
     active_signals = {}
     events = []
     for signal, scores in smoothed_signals.items():
-        threshold = thresholds[signal]
+        baseline = median([v for v in scores if v is not None]) if any(v is not None for v in scores) else 0
+        threshold = min(0.95, max(thresholds[signal], baseline + 0.12)) if signal != 'eye_blink' else thresholds[signal]
         release_threshold = threshold * release_ratio
         signal_events = _find_events(
-            scores,
+            raw_signals[signal] if signal == 'eye_blink' else scores,
             timestamps_ms,
             peak_categories[signal],
             signal=signal,
             threshold=threshold,
             release_threshold=release_threshold,
-            minimum_duration_seconds=minimum_event_duration_seconds,
+            minimum_duration_seconds=MINIMUM_DURATIONS.get(signal, minimum_event_duration_seconds),
             frame_period_ms=frame_period_ms,
         )
-        events.extend(signal_events)
+        if signal == 'eye_blink':
+            events.extend(summarize_eye_events(signal_events, timestamps_ms, [v is not None for v in scores]))
+        else:
+            events.extend(signal_events)
         active = [False] * len(rows)
         for event in signal_events:
             start = next(i for i, timestamp in enumerate(timestamps_ms) if timestamp == event["start_ms"])
@@ -224,6 +279,21 @@ def explore_blendshape_events(
             for index in range(start, end + 1):
                 active[index] = True
         active_signals[signal] = active
+
+    if all(name in raw_signals for name in ('gaze_left','gaze_right','gaze_up','gaze_down')):
+        gaze = []
+        for left,right,up,down in zip(*(raw_signals[name] for name in ('gaze_left','gaze_right','gaze_up','gaze_down'))):
+            gaze.append((right-left, down-up) if None not in (left,right,up,down) else None)
+        lag = max(1, round(fps * .15))
+        shifts = [None] * len(gaze)
+        for i in range(lag, len(gaze)):
+            if all(v is not None for v in gaze[i-lag:i+1]):
+                dx = gaze[i][0] - gaze[i-lag][0]
+                dy = gaze[i][1] - gaze[i-lag][1]
+                shifts[i] = min(1.0, (dx*dx+dy*dy)**.5)
+        events.extend(_find_events(shifts, timestamps_ms, ['eye-direction score change']*len(shifts),
+                                  signal='rapid_gaze_shift', threshold=.45, release_threshold=.28,
+                                  minimum_duration_seconds=.08, frame_period_ms=frame_period_ms))
 
     video_file = rows[0]["video_file"]
     video_sha256 = rows[0]["video_sha256"]
@@ -237,6 +307,9 @@ def explore_blendshape_events(
         f"{subject_name}/{video_file}"
     )
     expression_run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    from .head_motion import measure_head_motion
+    head_rows, head_events = measure_head_motion(source_path, fps)
+    events.extend(head_events)
     base_fields = [
         ("video_file", pa.string()),
         ("video_sha256", pa.string()),
@@ -297,6 +370,7 @@ def explore_blendshape_events(
             ("peak_score", pa.float32()),
             ("threshold", pa.float32()),
             ("peak_category", pa.string()),
+            ("blink_count", pa.int32()),
         ]
     )
     event_rows = []
@@ -319,7 +393,7 @@ def explore_blendshape_events(
     destination = (
         Path(output_dir).expanduser()
         if output_dir is not None
-        else source_path.parent.parent / "expression_signals"
+        else next(p.parent for p in source_path.parents if p.name == "face_landmarks") / "expression_signals"
     )
     run_dir = destination / expression_run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -327,6 +401,10 @@ def explore_blendshape_events(
     event_output = run_dir / "candidate_events.parquet"
     pq.write_table(pa.Table.from_pylist(frame_rows, schema=frame_schema), frame_output, compression="zstd")
     pq.write_table(pa.Table.from_pylist(event_rows, schema=event_schema), event_output, compression="zstd")
+    if head_rows:
+        pq.write_table(pa.Table.from_pylist(head_rows), run_dir / 'head_motion.parquet', compression='zstd')
+    from behavioral_signal_analysis.run_retention import prune_previous_runs
+    prune_previous_runs(run_dir)
 
     return {
         "timestamps_seconds": [timestamp / 1000 for timestamp in timestamps_ms],

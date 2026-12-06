@@ -105,9 +105,9 @@ def extract_video_landmarks(
         / "videos"
         / video_id
     )
-    destination_dir = video_output_dir / "face_landmarks"
+    destination_dir = video_output_dir / "face_landmarks" / run_id
     destination_dir.mkdir(parents=True, exist_ok=True)
-    output_path = destination_dir / f"{run_id}__model-{model_sha256[:12]}.parquet"
+    output_path = destination_dir / "landmarks.parquet"
     temporary_path = output_path.with_suffix(".parquet.tmp")
 
     options = mp.tasks.vision.FaceLandmarkerOptions(
@@ -222,6 +222,9 @@ def extract_video_landmarks(
 
     if progress_callback:
         progress_callback(frames_processed, expected_frames)
+
+    from behavioral_signal_analysis.run_retention import prune_previous_runs
+    prune_previous_runs(destination_dir)
 
     coverage_by_second = [
         (second, detected / total)

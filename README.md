@@ -30,7 +30,30 @@ To open the first synchronized video-review prototype after running notebook 03,
 uv run python -m behavioral_signal_analysis.signal_dashboard
 ```
 
-The local dashboard opens the latest analysis. The Signal Activity value is the one-second average of selected smoothed blendshape scores, scaled to 0–100. During playback, each new candidate detection briefly shades the approximate face region green and is added to a newest-first event stream. The dashboard runs on `127.0.0.1` and does not upload video or analysis data.
+The local dashboard opens the latest analysis. Total detections and counts by type update as playback advances or the user seeks. Detections appear in a newest-first event stream. Clicking an event plays the preceding utterance. The dashboard runs on `127.0.0.1` and does not upload video or analysis data.
+
+## Audio transcription
+
+```bash
+uv sync --group dev --group notebook --group audio
+uv run --group audio --group notebook python -m behavioral_signal_analysis.audio_transcription
+```
+
+The first transcription downloads the Faster Whisper model (`small.en` by default). It processes the latest analyzed local video on CPU, storing `transcript.parquet`, `words.parquet`, and `manifest.json` under the video's `audio/<run_id>/` folder. The dashboard reads the latest matching transcript and displays subtitles and the five seconds of speech before each candidate event. Transcript text and word timings should be checked against playback.
+
+The event stream uses the nearest preceding utterance (up to 20 seconds long, separated by punctuation, speech gaps, or speaker changes), and shows the elapsed time between that speech and the event. This is temporal context only. Click the event to replay from that utterance's start.
+
+Optional speaker diarization uses the locally downloaded [pyannote Community-1 model](https://huggingface.co/pyannote/speaker-diarization-community-1) with `--diarization-model /path/to/model` in an environment with `pyannote.audio` installed. The model requires accepting its access conditions before downloading; speaker labels are anonymous until manually mapped to speakers.
+
+The expanded movement analysis flags brow raising/lowering/asymmetry, squinting, lip movements, jaw movements and nose wrinkling. Non-blink thresholds use the clip median plus a configurable threshold floor; ordinary blink intervals remain in frame flags, while the event feed shows short closure clusters (at least three, separated by no more than 750 ms) and closures lasting at least 500 ms. These are exploratory settings, not validated microexpression classifications.
+
+Lip compression now requires a continuous candidate interval of at least 500 ms. Eye-direction scores provide approximate gaze directions and rapid changes; frames with closed eyes are excluded. `head_motion.parquet` stores approximate yaw, pitch and roll proxies derived from the 3D landmarks, with changes referenced to the clip median. Head lowering is an orientation candidate only; these measurements cannot independently establish chin tucking or exact gaze targets. The dashboard reports the candidate intervals alongside the existing transcript.
+
+New landmark runs use `face_landmarks/<run_id>/landmarks.parquet`. Existing landmark files remain readable. Expression results retain the short `frame_signals.parquet` and `candidate_events.parquet` names inside their run folders. Local development retains only the latest successful run per video and analysis stage; earlier recognized runs are deleted after replacement succeeds. Set `BSA_KEEP_RUN_HISTORY=1` before running an analysis to retain history. Raw videos and other stages are unaffected.
+
+## Additional model evaluation
+
+The optional `behavioral_signal_analysis.openface_analysis` module provides a separate path for [OpenFace 3.0](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0) action-unit measurements. Install the upstream `openface-test` package and obtain the official `Alignment_RetinaFace.pth` and `MTL_backbone.pth` weights in a compatible environment, then run the module with `--weights /path/to/weights`. It saves raw output vectors and frame timestamps to `openface/<run_id>/action_units.parquet`; the manifest records weights hashes. This experimental adapter requires validation against the upstream package before use. Compare model outputs with manually annotated observable movements before assigning named action units or reporting accuracy.
 
 Reusable notebook helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The playback and analysis notebooks do not use the SQLite registry, upload video data, or write to Databricks.
 
