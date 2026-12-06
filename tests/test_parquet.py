@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from behavioral_signal_analysis.storage.parquet import write_parquet
+from helper_functions.parquet import write_parquet
 
 
 def test_write_parquet_stages_records(tmp_path: Path) -> None:

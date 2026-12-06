@@ -1,53 +1,54 @@
 # Behavioral Signal Analysis
 
-A Python research data foundation for behavioral-signal analysis. The initial scaffold provides a local SQLite registry/cache, Parquet staging, and Databricks bundle targets for development and production. Video decoding and computer-vision models are intentionally outside this foundation milestone.
+A notebook-first research project for exploring behavioral signals in local video. The current phase checks source-video quality and extracts frame-level facial landmarks locally. Classification datasets and higher-level models will follow.
 
 ## Requirements
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/)
-- Databricks CLI for bundle validation and deployment
 
 ## Local setup
 
 ```bash
-uv sync --group dev
-cp .env.example .env
-uv run pytest
+uv sync --group dev --group notebook
+uv run jupyter lab
 ```
 
-`BSA_CACHE_DB` and `BSA_STAGING_DIR` default to paths under `data/`. Local databases and staged datasets are ignored by Git.
+Open `src/notebooks/01_source_video_exploration.ipynb`. Add each video under a subject-named folder such as `data/source_videos/john-wayne-gacy/`. The notebook lists supported local videos by relative path. If there is more than one, set `VIDEO_INDEX` in the playback cell to choose one (0 is the first listed video). The media directory is ignored by Git, so video files stay local and do not get pushed to GitHub.
 
-## Data foundation
+The notebook embeds the selected video in its output for playback. Avoid saving a large embedded video output into the notebook file; clear the output before committing notebook changes.
 
-- `CacheStore` keeps video identity and analysis-run metadata in SQLite. Video identity uses SHA-256 content hashes so repeated registrations of identical bytes reuse one record.
-- `write_parquet()` stages structured records locally. It does not upload files to Databricks yet.
-- `src/sql/ddl/tables/` defines the Databricks video registry and analysis-run history.
-- `src/sql/ddl/views/` defines a video summary and a view of successful runs eligible for cache reuse.
-- The Delta tables store metadata and analysis history. Video binaries belong in approved object storage or Unity Catalog Volumes.
+## Notebook helpers
 
-## Databricks environments
+After playback works, use `src/notebooks/02_video_quality_and_face_landmarks.ipynb` to inspect video metadata and extract facial landmarks and blendshape scores from every readable frame. The notebook downloads the MediaPipe Face Landmarker model to the Git-ignored `data/models/` directory if it is not already present. Frame-level results are written in batches under `data/processed/subjects/<subject>/videos/<video_id>/face_landmarks/`; nothing is uploaded or written to the database.
 
-The bundle follows the `psychology-research-lab` layout and uses the existing `workspace` catalog. Development uses `bronze_dev`, `silver_dev`, and `gold_dev`; production uses `bronze`, `silver`, and `gold`. The dev bundle root is under `/Workspace/Shared`; the prod bundle root is under `/Workspace/Users/${workspace.current_user.userName}`.
+Then use `src/notebooks/03_expression_signal_exploration.ipynb` to plot selected blendshape signals and flag configurable candidate intervals. Its frame-level scores and candidate intervals are saved in run folders under the matching video's `expression_signals/` directory for local review.
 
-Authenticate with the Databricks CLI, then validate a target:
+To open the first synchronized video-review prototype after running notebook 03, start it from the project root:
 
 ```bash
-databricks auth login --host https://dbc-529dd4ff-5e81.cloud.databricks.com
-databricks bundle validate -t dev
-databricks bundle validate -t prod
+uv run python -m behavioral_signal_analysis.signal_dashboard
 ```
 
-The bundle's `run_as` setting expects the deployment service principal ID through the Databricks bundle variable `deployer_client_id`. Keep credentials and IDs out of tracked configuration; provide the value using the CLI's supported bundle variable mechanism. The SQL DDL uses the same `:catalog`, `:bronze_schema`, `:silver_schema`, and `:gold_schema` parameters as the lab repository. Provision the catalog and schemas and grant permissions before applying the DDL. The bundle does not apply the SQL files automatically yet.
+The local dashboard opens the latest analysis. The Signal Activity value is the one-second average of selected smoothed blendshape scores, scaled to 0–100. During playback, each new candidate detection briefly shades the approximate face region green and is added to a newest-first event stream. The dashboard runs on `127.0.0.1` and does not upload video or analysis data.
+
+Reusable notebook helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The playback and analysis notebooks do not use the SQLite registry, upload video data, or write to Databricks.
+
+## Data foundation for later phases
+
+The SQLite video and analysis-run registry remains available in `src/behavioral_signal_analysis/cache/`. Databricks DDL in `src/sql/ddl/` defines subjects, subject-linked videos, analysis runs, and a subject/video summary view for browsing. Local notebooks and the dashboard still read ignored Parquet files directly; they do not write to the database. The Databricks bundle retains isolated development and production schemas that follow the `psychology-research-lab` layout.
 
 ## Layout
 
 ```text
-configs/                         Environment-specific schema names
-src/behavioral_signal_analysis/  Python package
+configs/                         Environment-specific Databricks settings
+src/behavioral_signal_analysis/  Python registry and configuration package
+src/notebooks/                   Research notebooks and notebook helpers
+src/notebooks/helper_functions/  Reusable notebook utilities
 src/sql/ddl/tables/              Delta table definitions
 src/sql/ddl/views/               Research-facing views
+data/source_videos/<subject>/    Local source videos; ignored by Git
+data/processed/subjects/         Subject- and video-scoped analysis outputs; ignored by Git
 tests/                           Foundation tests
-data/                             Local-only cache and staged data
-databricks.yml                    Databricks Asset Bundle targets
+databricks.yml                   Databricks Asset Bundle targets
 ```

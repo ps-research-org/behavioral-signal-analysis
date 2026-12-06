@@ -15,10 +15,14 @@ dist/
 .mypy_cache/
 .coverage
 htmlcov/
+.ipynb_checkpoints/
 
 # Local data and credentials
 data/*
 !data/.gitkeep
+!data/source_videos/
+data/source_videos/*
+!data/source_videos/.gitkeep
 *.db
 *.sqlite
 *.sqlite3

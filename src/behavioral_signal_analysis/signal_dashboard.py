@@ -1,0 +1,475 @@
+"""Serve a local video with synchronized signal activity and event highlights."""
+
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+import json
+import mimetypes
+import sys
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pyarrow.parquet as pq
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROCESSED_SUBJECTS_DIR = PROJECT_ROOT / "data" / "processed" / "subjects"
+SOURCE_VIDEO_DIR = PROJECT_ROOT / "data" / "source_videos"
+SIGNALS = ("jaw_open", "mouth_smile", "mouth_frown", "brow_down", "eye_blink")
+
+
+PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signal Activity Review</title>
+  <style>
+    :root { color-scheme: dark; --bg:#101217; --panel:#191d25; --line:#2b303a; --muted:#a2a9b6; --accent:#87d7ca; --orange:#ffb263; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:#f4f5f7; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 24px; border-bottom:1px solid var(--line); }
+    h1 { margin:0; font-size:19px; font-weight:650; }
+    .filename { color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
+    .activity { min-width:190px; padding:9px 15px; border:1px solid #35514e; background:#1b2928; border-radius:12px; text-align:right; }
+    .activity-label { color:var(--accent); font-size:11px; text-transform:uppercase; letter-spacing:.09em; }
+    #activity-score { font-size:28px; font-weight:700; line-height:1.05; margin-top:3px; }
+    main { display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:18px; padding:18px; max-width:1700px; margin:auto; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+    .video-panel { padding:14px; }
+    .video-stage { position:relative; width:100%; background:#050608; border-radius:9px; overflow:hidden; }
+    video { display:block; width:100%; max-height:calc(100vh - 220px); background:#050608; }
+    #overlay { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+    .face-shade { position:absolute; border-radius:50%; background:rgba(28,255,86,.48); mix-blend-mode:screen; filter:blur(4px); box-shadow:0 0 18px rgba(28,255,86,.32); animation:shade-pop 2s ease-out forwards; }
+    @keyframes shade-pop { 0% { opacity:0; } 12% { opacity:.95; } 58% { opacity:.72; } 100% { opacity:0; } }
+    .live-status { min-height:28px; color:var(--muted); padding:9px 2px 0; }
+    .note { color:var(--muted); font-size:12px; padding:10px 2px 0; }
+    aside { display:flex; flex-direction:column; min-height:0; max-height:calc(100vh - 105px); }
+    .aside-head { padding:15px 16px 12px; border-bottom:1px solid var(--line); }
+    .aside-head h2 { margin:0; font-size:16px; }
+    .aside-head p { margin:5px 0 0; color:var(--muted); font-size:12px; }
+    #event-feed { overflow:auto; padding:8px; }
+    .feed-item { border:1px solid #303641; border-radius:10px; padding:11px 12px; margin:6px 0; background:#1d222b; animation:feed-in .18s ease-out; }
+    .feed-item:first-child { border-color:#3c6650; background:#1c2823; }
+    @keyframes feed-in { from { opacity:0; transform:translateY(-5px); } to { opacity:1; transform:translateY(0); } }
+    .feed-name { font-weight:650; }
+    .feed-time,.feed-meta { color:var(--muted); font-size:12px; margin-top:4px; }
+    .empty { padding:18px 8px; color:var(--muted); }
+    .loading { padding:30px; color:var(--muted); }
+    @media (max-width:900px) { main { grid-template-columns:1fr; } aside { max-height:55vh; } header { padding:14px; } }
+  </style>
+</head>
+<body>
+  <header>
+      <div><h1>Signal Activity Review</h1><div id="filename" class="filename">Loading local analysis…</div></div>
+    <div class="activity" title="One-second mean of the selected smoothed blendshape scores, scaled to 0–100. Descriptive signal index only.">
+      <div class="activity-label">Signal Activity</div><div id="activity-score">—</div>
+    </div>
+  </header>
+  <main>
+    <section class="panel video-panel">
+      <div class="video-stage">
+        <video id="video" controls playsinline preload="metadata" src="/video"></video>
+        <div id="overlay"></div>
+      </div>
+      <div id="live-status" class="live-status">Loading frame signals…</div>
+      <div class="note">Signal Activity is the one-second mean of selected smoothed model scores, scaled 0–100. Brief green shades mark approximate face-relative regions. Event labels name the measured signal; none of these is an emotion or deception judgment.</div>
+    </section>
+    <aside class="panel">
+      <div class="aside-head"><h2>Signal event stream</h2><p>Newest detections appear first; earlier events move down.</p></div>
+      <div id="event-feed"><div class="empty">Waiting for a candidate signal…</div></div>
+    </aside>
+  </main>
+  <script>
+    const labels = {jaw_open:'Jaw open',mouth_smile:'Mouth smile',mouth_frown:'Mouth frown',brow_down:'Brow down',eye_blink:'Eye blink'};
+    const video = document.getElementById('video');
+    const overlay = document.getElementById('overlay');
+    const eventFeed = document.getElementById('event-feed');
+    const activityEl = document.getElementById('activity-score');
+    const liveStatus = document.getElementById('live-status');
+    let data = null;
+    let frameIndex = 0;
+    let overlaySignature = '';
+    let shadeElements = [];
+    let popupGeneration = 0;
+    let lastPlaybackTime = null;
+    let currentDetection = null;
+    let popupTimer = null;
+    const POPUP_DURATION_MS = 2000;
+
+    function nearestFrame(seconds) {
+      const frames = data.frames;
+      let low = 0, high = frames.length - 1;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (frames[mid].t < seconds) low = mid + 1; else high = mid;
+      }
+      if (low > 0 && Math.abs(frames[low - 1].t - seconds) < Math.abs(frames[low].t - seconds)) low--;
+      return low;
+    }
+
+    function regionsFor(signal, bounds) {
+      const zones = {
+        jaw_open:[[.38,.65,.24,.13]],
+        mouth_smile:[[.25,.58,.20,.12],[.55,.58,.20,.12]],
+        mouth_frown:[[.25,.58,.20,.12],[.55,.58,.20,.12]],
+        brow_down:[[.27,.18,.46,.11]],
+        eye_blink:[[.25,.34,.20,.11],[.55,.34,.20,.11]]
+      };
+      return (zones[signal] || [[.25,.25,.5,.2]]).map(([x,y,w,h]) => ({
+        left:(bounds.x+x*bounds.w)*100,
+        top:(bounds.y+y*bounds.h)*100,
+        width:w*bounds.w*100,
+        height:h*bounds.h*100
+      }));
+    }
+
+    function renderOverlay(frame, event) {
+      const signature = event ? `${event.signal}:${event.start_ms}:${popupGeneration}` : '';
+      if (signature !== overlaySignature) {
+        overlay.replaceChildren();
+        shadeElements = [];
+        overlaySignature = signature;
+      }
+      if (!frame || !frame.bounds || !event) {
+        overlay.replaceChildren();
+        shadeElements = [];
+        return;
+      }
+      const regions = regionsFor(event.signal, frame.bounds);
+      if (shadeElements.length !== regions.length) {
+        overlay.replaceChildren();
+        shadeElements = regions.map(() => {
+          const shade = document.createElement('div');
+          shade.className = 'face-shade';
+          overlay.appendChild(shade);
+          return shade;
+        });
+      }
+      regions.forEach((rect,index) => {
+        const shade = shadeElements[index];
+        shade.style.left = `${rect.left}%`; shade.style.top = `${rect.top}%`;
+        shade.style.width = `${rect.width}%`; shade.style.height = `${rect.height}%`;
+      });
+    }
+
+    function addToEventFeed(event) {
+      const item = document.createElement('article'); item.className='feed-item';
+      const name = document.createElement('div'); name.className='feed-name'; name.textContent=labels[event.signal] || event.signal;
+      const time = document.createElement('div'); time.className='feed-time'; time.textContent=`${(event.start_ms/1000).toFixed(2)} s · duration ${event.duration_seconds.toFixed(2)} s`;
+      const meta = document.createElement('div'); meta.className='feed-meta'; meta.textContent=`Peak signal ${Math.round(event.peak_score*100)} / 100 · ${event.peak_category}`;
+      item.append(name,time,meta);
+      const placeholder = eventFeed.querySelector('.empty');
+      if (placeholder) placeholder.remove();
+      eventFeed.prepend(item);
+      eventFeed.scrollTop = 0;
+    }
+
+    function showDetection(event) {
+      currentDetection = event;
+      popupGeneration++;
+      addToEventFeed(event);
+      if (popupTimer) clearTimeout(popupTimer);
+      popupTimer = setTimeout(()=>{
+        if (currentDetection !== event) return;
+        clearHighlight();
+      }, POPUP_DURATION_MS);
+    }
+
+    function clearHighlight() {
+      currentDetection = null;
+      if (popupTimer) clearTimeout(popupTimer);
+      popupTimer = null;
+      renderOverlay(data.frames[frameIndex], null);
+      liveStatus.textContent=data.frames[frameIndex].face
+        ? 'Face tracked · waiting for next candidate signal'
+        : 'No face tracked at this moment';
+    }
+
+    function updateAt(seconds, wasSeek=false) {
+      if (!data || !data.frames.length) return;
+      frameIndex = nearestFrame(seconds);
+      const frame = data.frames[frameIndex];
+      const trailingStart = Math.max(0, seconds - 1);
+      const samples = [];
+      for (let i = frameIndex; i >= 0 && data.frames[i].t >= trailingStart; i--) {
+        const item = data.frames[i];
+        if (!item.face) continue;
+        for (const value of Object.values(item.signals)) if (Number.isFinite(value)) samples.push(value);
+      }
+      if (frame.face && samples.length) activityEl.textContent = `${Math.round(100 * samples.reduce((a,b)=>a+b,0) / samples.length)} / 100`;
+      else activityEl.textContent = '—';
+
+      const previousTime = lastPlaybackTime;
+      const isSeek = wasSeek || (previousTime !== null && Math.abs(seconds - previousTime) > 0.75);
+      let triggered = [];
+      if (isSeek) {
+        triggered = data.events.filter(e => seconds >= e.start_ms/1000 && seconds <= e.end_ms/1000);
+      } else if (previousTime === null) {
+        triggered = data.events.filter(e => e.start_ms/1000 <= seconds && e.end_ms/1000 >= seconds);
+      } else if (seconds >= previousTime) {
+        triggered = data.events.filter(e => e.start_ms/1000 > previousTime && e.start_ms/1000 <= seconds);
+      }
+      if (triggered.length) {
+        triggered.sort((a,b)=>b.peak_score-a.peak_score);
+        showDetection(triggered[0]);
+      } else if (isSeek) {
+        clearHighlight();
+      }
+      lastPlaybackTime = seconds;
+
+      if (!frame.face) liveStatus.textContent = 'No face tracked at this moment';
+      else if (currentDetection) liveStatus.textContent = `Showing ${labels[currentDetection.signal] || currentDetection.signal} briefly`;
+      else liveStatus.textContent = 'Face tracked · waiting for next candidate signal';
+      renderOverlay(frame, currentDetection);
+    }
+
+    fetch('/api/data').then(response=>{ if(!response.ok) throw new Error('Could not load analysis data'); return response.json(); }).then(payload=>{
+      data=payload;
+      document.getElementById('filename').textContent=`${data.subject_name} · ${data.video_file}`;
+      video.addEventListener('timeupdate',()=>updateAt(video.currentTime));
+      video.addEventListener('seeking',()=>updateAt(video.currentTime,true));
+      video.addEventListener('seeked',()=>updateAt(video.currentTime,true));
+      video.addEventListener('loadedmetadata',()=>updateAt(video.currentTime,true));
+      video.addEventListener('play',()=>{
+        const draw=()=>{ if(video.paused || video.ended) return; updateAt(video.currentTime); requestAnimationFrame(draw); };
+        requestAnimationFrame(draw);
+      });
+      updateAt(0,true);
+    }).catch(error=>{ eventFeed.textContent=`Unable to load the local analysis: ${error.message}`; liveStatus.textContent=''; });
+  </script>
+</body>
+</html>"""
+
+
+def _face_bounds(rows: list[dict]) -> dict[int, dict[str, float]]:
+    bounds = {}
+    for row in rows:
+        points = row["face_landmarks"] or []
+        if not points:
+            continue
+        xs = [min(1.0, max(0.0, float(point["x"]))) for point in points]
+        ys = [min(1.0, max(0.0, float(point["y"]))) for point in points]
+        left, right = min(xs), max(xs)
+        top, bottom = min(ys), max(ys)
+        bounds[int(row["frame_index"])] = {
+            "x": left,
+            "y": top,
+            "w": max(0.0, right - left),
+            "h": max(0.0, bottom - top),
+        }
+    return bounds
+
+
+def _sha256_file(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as file_handle:
+        for chunk in iter(lambda: file_handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_dashboard_data(frame_signal_path: Path) -> tuple[dict, Path]:
+    event_path = frame_signal_path.parent / "candidate_events.parquet"
+    if not event_path.is_file():
+        raise FileNotFoundError(f"Could not find matching candidate events file: {event_path}")
+
+    signal_rows = pq.read_table(frame_signal_path).to_pylist()
+    if not signal_rows:
+        raise ValueError(f"The frame signal file has no rows: {frame_signal_path}")
+    video_file = signal_rows[0]["video_file"]
+    video_sha256 = signal_rows[0]["video_sha256"]
+    subject_id = signal_rows[0].get("subject_id") or f"subject-{signal_rows[0]['subject_slug']}"
+    subject_name = signal_rows[0]["subject_name"]
+    subject_slug = signal_rows[0]["subject_slug"]
+    video_id = signal_rows[0]["video_id"]
+    if Path(video_file).name != video_file:
+        raise ValueError("The analysis file contains an invalid video filename.")
+    source_root = SOURCE_VIDEO_DIR.resolve(strict=True)
+    video_matches = [
+        path.resolve(strict=True)
+        for path in SOURCE_VIDEO_DIR.rglob(video_file)
+        if path.is_file()
+    ]
+    video_path = next(
+        (
+            path
+            for path in video_matches
+            if path.is_relative_to(source_root) and _sha256_file(path) == video_sha256
+        ),
+        None,
+    )
+    if video_path is None:
+        raise FileNotFoundError(
+            f"Could not find the matching source video '{video_file}' under {SOURCE_VIDEO_DIR}."
+        )
+
+    video_output_dir = frame_signal_path.parents[2]
+    landmark_dir = video_output_dir / "face_landmarks"
+    landmark_path = None
+    for candidate in sorted(landmark_dir.glob("*.parquet"), reverse=True):
+        hashes = pq.read_table(candidate, columns=["video_sha256"]).slice(0, 1)
+        if hashes.num_rows and hashes.column("video_sha256")[0].as_py() == video_sha256:
+            landmark_path = candidate
+            break
+    if landmark_path is None:
+        raise FileNotFoundError("Could not find the matching full-video landmark Parquet file.")
+
+    landmark_table = pq.read_table(landmark_path, columns=["frame_index", "face_landmarks"])
+    bounds_by_frame = _face_bounds(landmark_table.to_pylist())
+    frames = []
+    for row in signal_rows:
+        frame_index = int(row["frame_index"])
+        frames.append(
+            {
+                "t": int(row["timestamp_ms"]) / 1000,
+                "face": bool(row["face_detected"]),
+                "bounds": bounds_by_frame.get(frame_index),
+                "signals": {
+                    signal: row.get(f"{signal}_score_smoothed")
+                    for signal in SIGNALS
+                },
+            }
+        )
+    events = pq.read_table(event_path).to_pylist()
+    events.sort(key=lambda event: (event["start_ms"], event["signal"]))
+    data = {
+        "video_file": video_file,
+        "subject_id": subject_id,
+        "subject_name": subject_name,
+        "subject_slug": subject_slug,
+        "video_id": video_id,
+        "frames": frames,
+        "events": events,
+    }
+    return data, video_path
+
+
+class _DashboardHandler(BaseHTTPRequestHandler):
+    page = PAGE
+    payload: bytes
+    video_path: Path
+
+    def do_GET(self) -> None:
+        route = urlparse(self.path).path
+        if route == "/":
+            body = self.page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif route == "/api/data":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
+        elif route == "/video":
+            self._send_video(include_body=True)
+        elif route == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+        else:
+            self.send_error(404)
+
+    def do_HEAD(self) -> None:
+        if urlparse(self.path).path == "/video":
+            self._send_video(include_body=False)
+        else:
+            self.send_error(404)
+
+    def _send_video(self, *, include_body: bool) -> None:
+        size = self.video_path.stat().st_size
+        range_header = self.headers.get("Range")
+        start, end = 0, size - 1
+        status = 200
+        if range_header:
+            try:
+                unit, byte_range = range_header.split("=", 1)
+                if unit != "bytes":
+                    raise ValueError
+                first, last = byte_range.split("-", 1)
+                if first:
+                    start = int(first)
+                    end = min(size - 1, int(last)) if last else size - 1
+                else:
+                    suffix_length = int(last)
+                    start = max(0, size - suffix_length)
+                if start > end or start >= size:
+                    raise ValueError
+                status = 206
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+
+        length = end - start + 1
+        content_type = mimetypes.guess_type(self.video_path.name)[0] or "application/octet-stream"
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if include_body:
+            try:
+                with self.video_path.open("rb") as video_file:
+                    video_file.seek(start)
+                    remaining = length
+                    while remaining:
+                        chunk = video_file.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                # Browsers may cancel a range request when they start seeking or preload another range.
+                return
+
+    def log_message(self, format_string: str, *args: object) -> None:
+        print(f"[{self.log_date_time_string()}] {format_string % args}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Review a local video with synchronized signal overlays.")
+    parser.add_argument("--port", type=int, default=8765, help="Local web server port (default: 8765).")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically.")
+    arguments = parser.parse_args()
+
+    frame_files = sorted(
+        PROCESSED_SUBJECTS_DIR.rglob("frame_signals.parquet"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if not frame_files:
+        raise FileNotFoundError(
+            f"No frame signal outputs found in {PROCESSED_SUBJECTS_DIR}. Run notebook 03 first."
+        )
+    payload, video_path = load_dashboard_data(frame_files[0])
+    _DashboardHandler.payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    _DashboardHandler.video_path = video_path
+
+    address = ("127.0.0.1", arguments.port)
+    server = ThreadingHTTPServer(address, _DashboardHandler)
+    url = f"http://127.0.0.1:{arguments.port}/"
+    print(f"Reviewing: {payload['video_file']}", flush=True)
+    print(f"Signal intervals: {len(payload['events'])}", flush=True)
+    print(f"Open {url} in your browser. Press Ctrl+C here to stop the dashboard.", flush=True)
+    if not arguments.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping the local signal activity dashboard.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

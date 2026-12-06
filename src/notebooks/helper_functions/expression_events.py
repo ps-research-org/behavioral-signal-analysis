@@ -1,0 +1,348 @@
+"""Explore sustained changes in MediaPipe blendshape scores."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+
+DEFAULT_SIGNAL_GROUPS = {
+    "jaw_open": ("jawOpen",),
+    "mouth_smile": ("mouthSmileLeft", "mouthSmileRight"),
+    "mouth_frown": ("mouthFrownLeft", "mouthFrownRight"),
+    "brow_down": ("browDownLeft", "browDownRight"),
+    "eye_blink": ("eyeBlinkLeft", "eyeBlinkRight"),
+}
+
+
+def _smooth_valid_runs(values: list[float | None], window_frames: int) -> list[float | None]:
+    """Apply a centered moving average without smoothing across missing-face gaps."""
+    smoothed: list[float | None] = [None] * len(values)
+    radius = max(0, window_frames // 2)
+    index = 0
+    while index < len(values):
+        if values[index] is None:
+            index += 1
+            continue
+        run_start = index
+        while index < len(values) and values[index] is not None:
+            index += 1
+        run_end = index
+        for current in range(run_start, run_end):
+            left = max(run_start, current - radius)
+            right = min(run_end, current + radius + 1)
+            smoothed[current] = sum(values[left:right]) / (right - left)
+    return smoothed
+
+
+def _find_events(
+    scores: list[float | None],
+    timestamps_ms: list[int],
+    categories: list[str | None],
+    *,
+    signal: str,
+    threshold: float,
+    release_threshold: float,
+    minimum_duration_seconds: float,
+    frame_period_ms: float,
+) -> list[dict]:
+    events = []
+    start_index = None
+    peak_index = None
+
+    def finish(end_index: int) -> None:
+        nonlocal start_index, peak_index
+        if start_index is None or peak_index is None or end_index < start_index:
+            start_index = None
+            peak_index = None
+            return
+        duration_seconds = (
+            timestamps_ms[end_index] - timestamps_ms[start_index] + frame_period_ms
+        ) / 1000
+        if duration_seconds >= minimum_duration_seconds:
+            events.append(
+                {
+                    "signal": signal,
+                    "start_ms": timestamps_ms[start_index],
+                    "end_ms": timestamps_ms[end_index],
+                    "duration_seconds": duration_seconds,
+                    "peak_score": scores[peak_index],
+                    "threshold": threshold,
+                    "peak_category": categories[peak_index],
+                }
+            )
+        start_index = None
+        peak_index = None
+
+    for index, score in enumerate(scores):
+        if score is None:
+            if start_index is not None:
+                finish(index - 1)
+            continue
+        if start_index is None:
+            if score >= threshold:
+                start_index = index
+                peak_index = index
+            continue
+        if score > scores[peak_index]:
+            peak_index = index
+        if score < release_threshold:
+            finish(index - 1)
+
+    if start_index is not None:
+        finish(len(scores) - 1)
+    return events
+
+
+def explore_blendshape_events(
+    input_path: Path | str,
+    output_dir: Path | str | None = None,
+    *,
+    thresholds: dict[str, float],
+    signal_groups: dict[str, tuple[str, ...]] | None = None,
+    smoothing_window_seconds: float = 0.1,
+    minimum_event_duration_seconds: float = 0.1,
+    release_ratio: float = 0.8,
+) -> dict:
+    """Smooth selected blendshape signals, flag candidate events, and save Parquet.
+
+    These thresholded intervals are exploratory movement-signal candidates. They
+    are not validated expression labels or emotion classifications.
+    """
+    source_path = Path(input_path).expanduser().resolve(strict=True)
+    destination = Path(output_dir).expanduser()
+    groups = signal_groups or DEFAULT_SIGNAL_GROUPS
+    if smoothing_window_seconds < 0 or minimum_event_duration_seconds < 0:
+        raise ValueError("Smoothing and minimum event duration must be non-negative.")
+    if not 0 < release_ratio <= 1:
+        raise ValueError("release_ratio must be greater than 0 and at most 1.")
+    if set(thresholds) != set(groups):
+        raise ValueError("Provide exactly one threshold for each configured signal group.")
+    if any(not 0 <= threshold <= 1 for threshold in thresholds.values()):
+        raise ValueError("Blendshape thresholds must be between 0 and 1.")
+
+    required_columns = [
+        "video_file",
+        "video_sha256",
+        "model_sha256",
+        "frame_index",
+        "timestamp_ms",
+        "source_fps",
+        "face_detected",
+        "blendshapes",
+    ]
+    optional_columns = [
+        "subject_id",
+        "subject_name",
+        "subject_slug",
+        "video_id",
+        "run_id",
+        "source_video_relative_path",
+    ]
+    available_columns = set(pq.read_schema(source_path).names)
+    table = pq.read_table(
+        source_path,
+        columns=required_columns + [
+            column for column in optional_columns if column in available_columns
+        ],
+    )
+    rows = table.to_pylist()
+    if not rows:
+        raise ValueError(f"No frame rows found in {source_path.name}.")
+
+    available_categories = {
+        item["category_name"]
+        for row in rows
+        for item in (row["blendshapes"] or [])
+    }
+    missing_categories = sorted(
+        {category for members in groups.values() for category in members}
+        - available_categories
+    )
+    if missing_categories:
+        raise ValueError(
+            "The selected Parquet file is missing expected blendshape categories: "
+            + ", ".join(missing_categories)
+        )
+
+    timestamps_ms = [int(row["timestamp_ms"]) for row in rows]
+    fps = float(rows[0]["source_fps"])
+    if fps <= 0:
+        raise ValueError("The Parquet file has an invalid source frame rate.")
+    window_frames = max(1, round(fps * smoothing_window_seconds))
+    frame_period_ms = 1000 / fps
+    raw_categories = sorted({category for members in groups.values() for category in members})
+    category_scores = {category: [] for category in raw_categories}
+    raw_signals = {signal: [] for signal in groups}
+    peak_categories = {signal: [] for signal in groups}
+
+    for row in rows:
+        scores = {
+            item["category_name"]: float(item["score"])
+            for item in (row["blendshapes"] or [])
+        }
+        detected = bool(row["face_detected"])
+        for category in raw_categories:
+            category_scores[category].append(scores.get(category) if detected else None)
+        for signal, members in groups.items():
+            present = [(category, scores[category]) for category in members if category in scores]
+            if detected and present:
+                category, value = max(present, key=lambda item: item[1])
+                raw_signals[signal].append(value)
+                peak_categories[signal].append(category)
+            else:
+                raw_signals[signal].append(None)
+                peak_categories[signal].append(None)
+
+    smoothed_signals = {
+        signal: _smooth_valid_runs(values, window_frames)
+        for signal, values in raw_signals.items()
+    }
+    active_signals = {}
+    events = []
+    for signal, scores in smoothed_signals.items():
+        threshold = thresholds[signal]
+        release_threshold = threshold * release_ratio
+        signal_events = _find_events(
+            scores,
+            timestamps_ms,
+            peak_categories[signal],
+            signal=signal,
+            threshold=threshold,
+            release_threshold=release_threshold,
+            minimum_duration_seconds=minimum_event_duration_seconds,
+            frame_period_ms=frame_period_ms,
+        )
+        events.extend(signal_events)
+        active = [False] * len(rows)
+        for event in signal_events:
+            start = next(i for i, timestamp in enumerate(timestamps_ms) if timestamp == event["start_ms"])
+            end = next(i for i, timestamp in enumerate(timestamps_ms) if timestamp == event["end_ms"])
+            for index in range(start, end + 1):
+                active[index] = True
+        active_signals[signal] = active
+
+    video_file = rows[0]["video_file"]
+    video_sha256 = rows[0]["video_sha256"]
+    model_sha256 = rows[0]["model_sha256"]
+    subject_slug = rows[0].get("subject_slug") or source_path.parents[3].name
+    subject_id = rows[0].get("subject_id") or f"subject-{subject_slug}"
+    subject_name = rows[0].get("subject_name") or subject_slug.replace("-", " ").title()
+    video_id = rows[0].get("video_id") or source_path.parents[1].name
+    face_landmark_run_id = rows[0].get("run_id") or source_path.stem
+    source_video_relative_path = rows[0].get("source_video_relative_path") or (
+        f"{subject_name}/{video_file}"
+    )
+    expression_run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    base_fields = [
+        ("video_file", pa.string()),
+        ("video_sha256", pa.string()),
+        ("model_sha256", pa.string()),
+        ("subject_id", pa.string()),
+        ("subject_name", pa.string()),
+        ("subject_slug", pa.string()),
+        ("video_id", pa.string()),
+        ("face_landmark_run_id", pa.string()),
+        ("expression_run_id", pa.string()),
+        ("source_video_relative_path", pa.string()),
+        ("frame_index", pa.int64()),
+        ("timestamp_ms", pa.int64()),
+        ("face_detected", pa.bool_()),
+    ]
+    frame_fields = base_fields + [(f"raw__{name}", pa.float32()) for name in raw_categories]
+    for signal in groups:
+        frame_fields.extend(
+            [
+                (f"{signal}_score_raw", pa.float32()),
+                (f"{signal}_score_smoothed", pa.float32()),
+                (f"{signal}_candidate_event", pa.bool_()),
+            ]
+        )
+    frame_schema = pa.schema(frame_fields)
+    frame_rows = []
+    for index, row in enumerate(rows):
+        frame_row = {
+            "video_file": row["video_file"],
+            "video_sha256": row["video_sha256"],
+            "model_sha256": row["model_sha256"],
+            "subject_id": subject_id,
+            "subject_name": subject_name,
+            "subject_slug": subject_slug,
+            "video_id": video_id,
+            "face_landmark_run_id": face_landmark_run_id,
+            "expression_run_id": expression_run_id,
+            "source_video_relative_path": source_video_relative_path,
+            "frame_index": row["frame_index"],
+            "timestamp_ms": row["timestamp_ms"],
+            "face_detected": row["face_detected"],
+        }
+        for category in raw_categories:
+            frame_row[f"raw__{category}"] = category_scores[category][index]
+        for signal in groups:
+            frame_row[f"{signal}_score_raw"] = raw_signals[signal][index]
+            frame_row[f"{signal}_score_smoothed"] = smoothed_signals[signal][index]
+            frame_row[f"{signal}_candidate_event"] = active_signals[signal][index]
+        frame_rows.append(frame_row)
+
+    event_schema = pa.schema(
+        base_fields
+        + [
+            ("signal", pa.string()),
+            ("start_ms", pa.int64()),
+            ("end_ms", pa.int64()),
+            ("duration_seconds", pa.float32()),
+            ("peak_score", pa.float32()),
+            ("threshold", pa.float32()),
+            ("peak_category", pa.string()),
+        ]
+    )
+    event_rows = []
+    for event in events:
+        event_rows.append(
+            {
+                "video_file": video_file,
+                "video_sha256": video_sha256,
+                "model_sha256": model_sha256,
+                "subject_id": subject_id,
+                "subject_name": subject_name,
+                "subject_slug": subject_slug,
+                "video_id": video_id,
+                "face_landmark_run_id": face_landmark_run_id,
+                "expression_run_id": expression_run_id,
+                "source_video_relative_path": source_video_relative_path,
+                **event,
+            }
+        )
+    destination = (
+        Path(output_dir).expanduser()
+        if output_dir is not None
+        else source_path.parent.parent / "expression_signals"
+    )
+    run_dir = destination / expression_run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    frame_output = run_dir / "frame_signals.parquet"
+    event_output = run_dir / "candidate_events.parquet"
+    pq.write_table(pa.Table.from_pylist(frame_rows, schema=frame_schema), frame_output, compression="zstd")
+    pq.write_table(pa.Table.from_pylist(event_rows, schema=event_schema), event_output, compression="zstd")
+
+    return {
+        "timestamps_seconds": [timestamp / 1000 for timestamp in timestamps_ms],
+        "raw_signals": raw_signals,
+        "smoothed_signals": smoothed_signals,
+        "active_signals": active_signals,
+        "events": event_rows,
+        "frame_output": frame_output,
+        "event_output": event_output,
+        "video_file": video_file,
+        "subject_name": subject_name,
+        "subject_slug": subject_slug,
+        "subject_id": subject_id,
+        "video_id": video_id,
+        "expression_run_id": expression_run_id,
+        "frame_count": len(rows),
+        "face_detection_rate": sum(bool(row["face_detected"]) for row in rows) / len(rows),
+        "thresholds": thresholds.copy(),
+    }

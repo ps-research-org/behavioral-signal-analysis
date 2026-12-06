@@ -3,6 +3,9 @@ CREATE OR REPLACE VIEW IDENTIFIER(:catalog || '.' || :gold_schema || '.video_sum
 AS
 SELECT
   v.video_id,
+  v.subject_id,
+  s.subject_slug,
+  s.display_name AS subject_name,
   v.content_hash,
   v.source_type,
   v.title,
@@ -19,10 +22,15 @@ SELECT
   SUM(CASE WHEN r.status = 'completed' THEN 1 ELSE 0 END) AS completed_run_count,
   MAX(r.completed_at) AS latest_completed_at
 FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.videos') AS v
+INNER JOIN IDENTIFIER(:catalog || '.' || :bronze_schema || '.subjects') AS s
+  ON s.subject_id = v.subject_id
 LEFT JOIN IDENTIFIER(:catalog || '.' || :bronze_schema || '.analysis_runs') AS r
   ON r.video_id = v.video_id
 GROUP BY
   v.video_id,
+  v.subject_id,
+  s.subject_slug,
+  s.display_name,
   v.content_hash,
   v.source_type,
   v.title,
