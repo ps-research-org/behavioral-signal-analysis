@@ -631,7 +631,7 @@ def main() -> None:
     )
     if not frame_files and arguments.analysis is None:
         raise FileNotFoundError(
-            f"No frame signal outputs found in {PROCESSED_SUBJECTS_DIR}. Run notebook 03 first."
+            f"No frame signal outputs found in {PROCESSED_SUBJECTS_DIR}. Run src/notebooks/video_analysis.py first."
         )
     payload, video_path = load_dashboard_data(arguments.analysis or frame_files[0])
     _DashboardHandler.payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")

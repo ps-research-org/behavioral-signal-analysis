@@ -27,7 +27,7 @@ def main() -> None:
     files = sorted(PROCESSED_SUBJECTS_DIR.rglob('frame_signals.parquet'),
                    key=lambda p: p.stat().st_mtime, reverse=True)
     if not files and args.analysis is None:
-        raise SystemExit('Run the facial signal notebook first.')
+        raise SystemExit('Run src/notebooks/video_analysis.py first.')
     analysis = args.analysis or files[0]
     _, video = load_dashboard_data(analysis)
     detection_weights = args.weights / 'Alignment_RetinaFace.pth'

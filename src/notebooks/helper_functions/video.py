@@ -1,9 +1,8 @@
 """Utilities for discovering and previewing local research videos."""
 
 import re
+import webbrowser
 from pathlib import Path
-
-from IPython.display import Video
 
 SUPPORTED_VIDEO_SUFFIXES = frozenset({".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"})
 
@@ -47,11 +46,11 @@ def list_source_videos(directory: Path | str) -> list[Path]:
     )
 
 
-def play_video(path: Path | str) -> Video:
-    """Create a notebook player for one local video file."""
+def play_video(path: Path | str) -> bool:
+    """Open a local video in the default browser without embedding it in a document."""
     video_path = Path(path).expanduser().resolve(strict=True)
     if not video_path.is_file():
         raise ValueError(f"Expected a video file: {video_path}")
     if video_path.suffix.lower() not in SUPPORTED_VIDEO_SUFFIXES:
         raise ValueError(f"Unsupported video format: {video_path.suffix}")
-    return Video(filename=str(video_path), embed=True, html_attributes="controls")
+    return webbrowser.open(video_path.as_uri())

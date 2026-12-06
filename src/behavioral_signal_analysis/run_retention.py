@@ -10,7 +10,8 @@ SUBJECTS_ROOT = Path(__file__).resolve().parents[2] / 'data' / 'processed' / 'su
 RUN_ID = re.compile(r'(?:\d{8}T\d{12}Z|\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}(?:_\d{6})?)')
 STAGE_FILES = {
     'face_landmarks': {'landmarks.parquet', 'landmarks.parquet.tmp'},
-    'expression_signals': {'frame_signals.parquet', 'candidate_events.parquet', 'head_motion.parquet'},
+    'expression_signals': {'frame_signals.parquet', 'candidate_events.parquet', 'head_motion.parquet',
+                           'coverage.png', 'landmark_preview.png', 'blendshape_signals.png'},
     'audio': {'transcript.parquet', 'words.parquet', 'timeline.parquet', 'manifest.json'},
     'openface': {'action_units.parquet', 'manifest.json'},
     'acoustic': {'acoustic_features.parquet', 'speech_metrics.parquet', 'manifest.json'},

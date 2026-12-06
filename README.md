@@ -1,6 +1,6 @@
 # Behavioral Signal Analysis
 
-A notebook-first research project for exploring behavioral signals in local video. The current phase checks source-video quality and extracts frame-level facial landmarks locally. Classification datasets and higher-level models will follow.
+A Python research project for exploring observable behavioral measurements in local video, synchronized with audio, transcripts, and visible body movements.
 
 ## Requirements
 
@@ -10,9 +10,24 @@ A notebook-first research project for exploring behavioral signals in local vide
 ## Local setup
 
 ```bash
-uv sync --group dev --group notebook
-uv run jupyter lab
+uv sync --group dev --group vision --group audio --group acoustic --group neural
+uv run --group vision --group audio --group acoustic --group neural python src/notebooks/video_analysis.py --list
 ```
+
+Add each video under a subject folder in `data/source_videos/`. The `--list` command prints the relative paths and zero-based indices. The entire processing pipeline is in `src/notebooks/video_analysis.py`, a regular Python file with no Jupyter requirement.
+
+```bash
+# Preview the first video without analyzing it
+uv run --group vision python src/notebooks/video_analysis.py --video-index 0 --preview
+
+# Analyze one video and open its review dashboard
+uv run --group vision --group audio --group acoustic --group neural python src/notebooks/video_analysis.py --video-index 0 --review
+
+# Analyze every video under the subject folders
+uv run --group vision --group audio --group acoustic --group neural python src/notebooks/video_analysis.py --all
+```
+
+Use `--video 'Subject Name/video.mp4'` to select by path. Add `--skip-neural` to omit Wav2Vec2 and HuBERT; `--facial-only` to run landmark and movement extraction without new audio/body measurements; `--plots` to save diagnostic PNGs; and `--diarization-model /path/to/model` if the optional local speaker model is available. The standard MediaPipe models download automatically into `data/models/` when missing. Local processing does not upload media or write to Databricks.
 
 ## Deploy the review dashboard to Railway
 
@@ -29,17 +44,9 @@ The hosted subject library discovers completed expression analysis files and ope
 
 See [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles), [healthchecks](https://docs.railway.com/deployments/healthchecks), and [volumes](https://docs.railway.com/volumes) for platform configuration.
 
-Open `src/notebooks/01_source_video_exploration.ipynb`. Add each video under a subject-named folder such as `data/source_videos/john-wayne-gacy/`. The notebook lists supported local videos by relative path. If there is more than one, set `VIDEO_INDEX` in the playback cell to choose one (0 is the first listed video). The media directory is ignored by Git, so video files stay local and do not get pushed to GitHub.
+## Open an existing analysis
 
-The notebook embeds the selected video in its output for playback. Avoid saving a large embedded video output into the notebook file; clear the output before committing notebook changes.
-
-## Notebook helpers
-
-After playback works, use `src/notebooks/02_video_quality_and_face_landmarks.ipynb` to inspect video metadata and extract facial landmarks and blendshape scores from every readable frame. The notebook downloads the MediaPipe Face Landmarker model to the Git-ignored `data/models/` directory if it is not already present. Frame-level results are written in batches under `data/processed/subjects/<subject>/videos/<video_id>/face_landmarks/`; nothing is uploaded or written to the database.
-
-Then use `src/notebooks/03_expression_signal_exploration.ipynb` to plot selected blendshape signals and flag configurable candidate intervals. Its frame-level scores and candidate intervals are saved in run folders under the matching video's `expression_signals/` directory for local review.
-
-To open the first synchronized video-review prototype after running notebook 03, start it from the project root:
+To review previously generated results without running the pipeline again, start from the project root:
 
 ```bash
 uv run python -m behavioral_signal_analysis.signal_dashboard
@@ -50,8 +57,8 @@ The local dashboard opens the latest analysis. Total detections and counts by ty
 ## Audio transcription
 
 ```bash
-uv sync --group dev --group notebook --group audio
-uv run --group audio --group notebook python -m behavioral_signal_analysis.audio_transcription
+uv sync --group dev --group vision --group audio
+uv run --group audio --group vision python -m behavioral_signal_analysis.audio_transcription
 ```
 
 The first transcription downloads the Faster Whisper model (`small.en` by default). It processes the latest analyzed local video on CPU, storing `transcript.parquet`, `words.parquet`, and `manifest.json` under the video's `audio/<run_id>/` folder. The dashboard reads the latest matching transcript and displays subtitles and the five seconds of speech before each candidate event. Transcript text and word timings should be checked against playback.
@@ -72,7 +79,7 @@ New landmark runs use `face_landmarks/<run_id>/landmarks.parquet`. Existing land
 
 ### Acoustic, body and combined analysis
 
-Install the acoustic libraries with `uv sync --group notebook --group audio --group acoustic`. Run the modules below with `uv run --group notebook --group audio --group acoustic python -m behavioral_signal_analysis.<module> --analysis <path-to-frame_signals.parquet>`:
+Install the acoustic libraries with `uv sync --group vision --group audio --group acoustic`. Run the modules individually with `uv run --group vision --group audio --group acoustic python -m behavioral_signal_analysis.<module> --analysis <path-to-frame_signals.parquet>`:
 
 - `acoustic_analysis`: openSMILE eGeMAPS low-level descriptors (pitch, jitter, shimmer, formants, spectral measures), Parselmouth pitch, Librosa MFCCs, RMS level, spectral entropy, and transcript timing/fillers. Reports one-second windows and clip medians; anonymous speaker baselines are included if diarized words are available. Pitch is missing when unvoiced; the audio level is recording-relative.
 - `body_pose_analysis`: MediaPipe Pose Landmarker Lite; save the model from the [official documentation](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) as `data/models/pose_landmarker_lite.task`. Stores visible body landmarks, shoulder/torso orientation proxies and wrist movement measures at approximately 10 samples per second.
@@ -84,25 +91,25 @@ Every detection and measurement card includes an information button. Torso lean 
 
 ### Optional neural speech representations
 
-Install with `uv sync --group notebook --group audio --group acoustic --group neural`, then run `uv run --group neural --group audio --group notebook python -m behavioral_signal_analysis.speech_embeddings --model wav2vec2 --analysis <path-to-frame_signals.parquet>` (or `--model hubert`). The [Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) and [HuBERT](https://huggingface.co/docs/transformers/model_doc/hubert) base models produce pooled raw speech vectors for two-second windows, without a classifier. They are not interpreted by the dashboard.
+Install with `uv sync --group vision --group audio --group acoustic --group neural`, then run `uv run --group neural --group audio --group vision python -m behavioral_signal_analysis.speech_embeddings --model wav2vec2 --analysis <path-to-frame_signals.parquet>` (or `--model hubert`). The [Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) and [HuBERT](https://huggingface.co/docs/transformers/model_doc/hubert) base models produce pooled raw speech vectors for two-second windows, without a classifier. They are not interpreted by the dashboard.
 
 Acoustic and body measurements are descriptive signals. Their variation can reflect recording conditions, speech content, posture and other factors; they are not validated deception or mental-state labels.
 
 The optional `behavioral_signal_analysis.openface_analysis` module provides a separate path for [OpenFace 3.0](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0) action-unit measurements. Install the upstream `openface-test` package and obtain the official `Alignment_RetinaFace.pth` and `MTL_backbone.pth` weights in a compatible environment, then run the module with `--weights /path/to/weights`. It saves raw output vectors and frame timestamps to `openface/<run_id>/action_units.parquet`; the manifest records weights hashes. This experimental adapter requires validation against the upstream package before use. Compare model outputs with manually annotated observable movements before assigning named action units or reporting accuracy.
 
-Reusable notebook helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The playback and analysis notebooks do not use the SQLite registry, upload video data, or write to Databricks.
+Reusable analysis helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The analysis script does not use the SQLite registry, upload video data, or write to Databricks.
 
 ## Data foundation for later phases
 
-The SQLite video and analysis-run registry remains available in `src/behavioral_signal_analysis/cache/`. Databricks DDL in `src/sql/ddl/` defines subjects, subject-linked videos, analysis runs, and a subject/video summary view for browsing. Local notebooks and the dashboard still read ignored Parquet files directly; they do not write to the database. The Databricks bundle retains isolated development and production schemas that follow the `psychology-research-lab` layout.
+The SQLite video and analysis-run registry remains available in `src/behavioral_signal_analysis/cache/`. Databricks DDL in `src/sql/ddl/` defines subjects, subject-linked videos, analysis runs, and a subject/video summary view for browsing. The local analysis script and dashboard read ignored Parquet files directly; they do not write to the database. The Databricks bundle retains isolated development and production schemas that follow the `psychology-research-lab` layout.
 
 ## Layout
 
 ```text
 configs/                         Environment-specific Databricks settings
 src/behavioral_signal_analysis/  Python registry and configuration package
-src/notebooks/                   Research notebooks and notebook helpers
-src/notebooks/helper_functions/  Reusable notebook utilities
+src/notebooks/video_analysis.py  Regular Python analysis entry point
+src/notebooks/helper_functions/  Reusable analysis utilities
 src/sql/ddl/tables/              Delta table definitions
 src/sql/ddl/views/               Research-facing views
 data/source_videos/<subject>/    Local source videos; ignored by Git
