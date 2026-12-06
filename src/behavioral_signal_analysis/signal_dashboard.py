@@ -34,12 +34,12 @@ PAGE = r"""<!doctype html>
     header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 24px; border-bottom:1px solid var(--line); }
     h1 { margin:0; font-size:19px; font-weight:650; }
     .filename { color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
-    .detection-stats { display:flex; gap:12px; align-items:stretch; margin-bottom:14px; }
-    .stat-total { flex:0 0 130px; padding:11px 14px; border:1px solid #35514e; background:#1b2928; border-radius:10px; }
+    .detection-stats { display:flex; gap:8px; align-items:stretch; margin-bottom:10px; }
+    .stat-total { flex:0 0 112px; padding:9px 10px; border:1px solid #35514e; background:#1b2928; border-radius:10px; }
     .stat-kicker { color:var(--accent); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
     #detection-total { font-size:32px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
-    #detection-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; flex:1; min-width:0; max-height:110px; overflow:auto; }
-    .stat-type { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 9px; background:#202630; border:1px solid var(--line); border-radius:8px; font-size:11px; }
+    #detection-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(106px,1fr)); gap:5px; flex:1; min-width:0; }
+    .stat-type { display:flex; align-items:center; justify-content:space-between; gap:5px; padding:5px 7px; background:#202630; border:1px solid var(--line); border-radius:8px; font-size:11px; line-height:1.2; }
     .stat-type strong { color:var(--accent); font-size:15px; font-variant-numeric:tabular-nums; }
     main { display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:18px; padding:18px; max-width:1700px; margin:auto; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
@@ -64,6 +64,7 @@ PAGE = r"""<!doctype html>
     .empty { padding:18px 8px; color:var(--muted); }
     .loading { padding:30px; color:var(--muted); }
     @media (max-width:900px) { main { grid-template-columns:1fr; } aside { max-height:55vh; } header { padding:14px; } }
+    @media (max-width:540px) { .detection-stats { flex-direction:column; } .stat-total { flex:auto; } }
   </style>
 </head>
 <body>
@@ -76,20 +77,20 @@ PAGE = r"""<!doctype html>
         <div class="stat-total"><div class="stat-kicker">Total detections</div><div id="detection-total">0</div></div>
         <div id="detection-types"></div>
       </div>
-      <div class="video-stage">
-        <video id="video" controls playsinline preload="metadata" src="/video"></video>
-      </div>
-      <div id="subtitle" class="live-status" style="font-size:18px;text-align:center;min-height:56px"></div>
       <div class="detection-stats" aria-label="Current audio and body measurements">
         <div class="stat-total"><div class="stat-kicker">Current measurements</div><div class="note">One-second audio window</div></div>
         <div id="measurement-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;flex:1"></div>
       </div>
+      <div class="video-stage">
+        <video id="video" controls playsinline preload="metadata" src="/video"></video>
+      </div>
+      <div id="subtitle" class="live-status" style="font-size:18px;text-align:center;min-height:56px"></div>
       <div id="live-status" class="live-status">Loading frame signals…</div>
       <div class="note">Counts include candidate intervals whose onset has passed. Candidate events are model observations; transcript timing is approximate.</div>
     </section>
     <aside class="panel">
       <div class="aside-head"><h2>Signal event stream</h2><p>Newest detections appear first; earlier events move down.</p></div>
-      <div id="event-feed"><div class="empty">Waiting for a candidate signal…</div></div>
+      <div id="event-feed"></div>
     </aside>
   </main>
   <script>
@@ -122,6 +123,7 @@ PAGE = r"""<!doctype html>
     }
     const liveStatus = document.getElementById('live-status');
     let data = null;
+    let playbackStarted = false;
     function initStats() {
       for (const signal of [...new Set([...Object.keys(labels), ...data.events.map(e=>e.signal)])]) {
         const card=document.createElement('div'); card.className='stat-type';
@@ -217,7 +219,7 @@ PAGE = r"""<!doctype html>
       item.append(name,time,meta);
       const context = document.createElement('div'); context.className='feed-meta';
       const speech = event.speech_context;
-      context.textContent = speech ? `${speech.label}: ${speech.text} · ${speech.gap_seconds.toFixed(2)}s before onset` : 'No preceding transcript available';
+      context.textContent = speech ? `${speech.text} · ${speech.gap_seconds.toFixed(2)}s before onset` : 'No transcript available';
       item.append(context);
       if (event.blink_count > 1) { const count = document.createElement('div'); count.className='feed-meta'; count.textContent=`${event.blink_count} closures in sequence`; item.append(count); }
       item.style.cursor='pointer';
@@ -251,6 +253,7 @@ PAGE = r"""<!doctype html>
 
     function updateAt(seconds, wasSeek=false) {
       if (!data || !data.frames.length) return;
+      if (!playbackStarted) { liveStatus.textContent = 'Ready to play'; return; }
       frameIndex = nearestFrame(seconds);
       const frame = data.frames[frameIndex];
       updateStats(seconds);
@@ -292,10 +295,13 @@ PAGE = r"""<!doctype html>
       video.addEventListener('seeked',()=>updateAt(video.currentTime,true));
       video.addEventListener('loadedmetadata',()=>updateAt(video.currentTime,true));
       video.addEventListener('play',()=>{
+        playbackStarted=true;
+        updateAt(video.currentTime);
         const draw=()=>{ if(video.paused || video.ended) return; updateAt(video.currentTime); requestAnimationFrame(draw); };
         requestAnimationFrame(draw);
       });
-      updateAt(0,true);
+      if (!video.paused) { playbackStarted=true; updateAt(video.currentTime); }
+      else liveStatus.textContent='Ready to play';
     }).catch(error=>{ eventFeed.textContent=`Unable to load the local analysis: ${error.message}`; liveStatus.textContent=''; });
   </script>
 </body>
