@@ -41,6 +41,10 @@ PAGE = r"""<!doctype html>
     #detection-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(106px,1fr)); gap:5px; flex:1; min-width:0; }
     .stat-type { display:flex; align-items:center; justify-content:space-between; gap:5px; padding:5px 7px; background:#202630; border:1px solid var(--line); border-radius:8px; font-size:11px; line-height:1.2; }
     .stat-type strong { color:var(--accent); font-size:15px; font-variant-numeric:tabular-nums; }
+    .stat-label { display:flex; align-items:center; gap:4px; min-width:0; }
+    .info-button { border:1px solid #647184; background:transparent; color:#b7c4d3; border-radius:50%; width:16px; height:16px; flex:0 0 16px; font:600 11px/14px system-ui; padding:0; cursor:pointer; text-align:center; }
+    .info-button:hover,.info-button:focus-visible { color:#fff; border-color:var(--accent); }
+    #info-tooltip { position:fixed; z-index:100; max-width:min(300px,calc(100vw - 20px)); background:#242d39; color:#f3f5f9; border:1px solid #536174; border-radius:8px; padding:10px 12px; font-size:12px; box-shadow:0 8px 24px #0008; }
     .audio-section { margin:10px 0; }
     .audio-section h2 { font-size:15px; margin:0 0 8px; }
     .audio-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
@@ -86,7 +90,7 @@ PAGE = r"""<!doctype html>
   <main>
     <section class="panel video-panel">
       <div class="detection-stats" aria-label="Detections through current video position">
-        <div class="stat-total"><div class="stat-kicker">Total detections</div><div id="detection-total">0</div></div>
+        <div class="stat-total"><div class="stat-kicker stat-label">Total detections <span id="total-info"></span></div><div id="detection-total">0</div></div>
         <div id="detection-types"></div>
       </div>
       <div class="detection-stats" aria-label="Current posture measurements">
@@ -110,8 +114,26 @@ PAGE = r"""<!doctype html>
       <div id="event-feed"></div>
     </aside>
   </main>
+  <div id="info-tooltip" role="tooltip" hidden></div>
   <script>
     const labels = {jaw_open:'Jaw opening',mouth_smile:'Lip corners raised',mouth_frown:'Lip corners lowered',brow_down:'Brow lowering',rapid_blinks:'Rapid blink sequence',prolonged_eye_closure:'Prolonged eye closure',eye_squint:'Eye squint',brow_raise:'Brow raise',brow_asymmetry:'Asymmetric brow movement',lip_press:'Lip compression',lip_pucker:'Lip pursing',mouth_corner:'Mouth corner movement',jaw_lateral:'Lateral jaw movement',nose_wrinkle:'Nose wrinkle',gaze_left:'Estimated gaze left',gaze_right:'Estimated gaze right',gaze_up:'Estimated gaze up',gaze_down:'Estimated gaze down',rapid_gaze_shift:'Rapid eye-direction shift',head_turn_left:'Head turn (screen left)',head_turn_right:'Head turn (screen right)',head_pitch_up:'Head raised',head_pitch_down:'Head lowered',head_tilt_left:'Head tilt (screen left)',head_tilt_right:'Head tilt (screen right)'};
+    Object.assign(labels,{head_nod:'Head nod',head_shake:'Head shake',camera_facing_gaze:'Camera-facing gaze',sustained_gaze:'Sustained gaze'});
+    const descriptions={
+      jaw_open:'Jaw opening movement inferred from the jaw-open blendshape.',mouth_smile:'Upward movement of one or both lip corners; not an emotion label.',mouth_frown:'Downward movement of one or both lip corners.',brow_down:'Brow lowering relative to the clip baseline.',rapid_blinks:'Sequence of at least three brief eye closures separated by no more than 750 ms.',prolonged_eye_closure:'Eye closure lasting at least 500 ms.',eye_squint:'Narrowing of one or both eyes estimated by the eye-squint channels.',brow_raise:'Raising of the inner or outer eyebrow region.',brow_asymmetry:'Difference between left and right outer brow scores.',lip_press:'Sustained bilateral lip compression candidate, with open-jaw frames excluded.',lip_pucker:'Sustained lip pursing or protrusion candidate.',mouth_corner:'Lateral lip-corner movement or dimpling candidate.',jaw_lateral:'Sideways jaw movement estimated by the jaw channels.',nose_wrinkle:'Nose/upper cheek wrinkling inferred from the nose-sneer channels.',gaze_left:'Estimated eye direction toward the person’s left, relative to the head.',gaze_right:'Estimated eye direction toward the person’s right, relative to the head.',gaze_up:'Estimated upward eye direction relative to the head.',gaze_down:'Estimated downward eye direction relative to the head.',rapid_gaze_shift:'A rapid change in eye-direction model scores; not a calibrated saccade measurement.',head_turn_left:'Approximate yaw change toward screen left compared with the clip median.',head_turn_right:'Approximate yaw change toward screen right compared with the clip median.',head_pitch_up:'Approximate upward head orientation change compared with the clip median.',head_pitch_down:'Approximate downward head orientation change compared with the clip median.',head_tilt_left:'Approximate side tilt toward screen left relative to the clip median.',head_tilt_right:'Approximate side tilt toward screen right relative to the clip median.',head_nod:'A substantial pitch excursion followed by a return in the opposite direction. Candidate movement, not agreement.',head_shake:'A substantial yaw excursion followed by a return in the opposite direction. Candidate movement, not disagreement.',camera_facing_gaze:'Near-frontal head orientation and low directional eye scores for at least 650 ms. This is an estimate of facing the camera, not confirmed eye contact.',sustained_gaze:'A directional gaze candidate lasting at least 1.5 seconds. Its direction is recorded in the event card.',
+      shoulder_angle_deg:'Angle of the visible shoulder line relative to horizontal in the image, in degrees.',torso_lean_deg:'Angle of the shoulder-to-hip midpoint line relative to vertical in the image. Requires both shoulders and both hips visible; cropped hips make the measurement unavailable.',pitch_hz:'Mean fundamental frequency (F0) of voiced audio in a one-second window, in hertz.',pitch_std_hz:'Standard deviation of voiced fundamental frequency within the one-second audio window, in hertz.',rms_dbfs:'RMS amplitude relative to digital full scale; affected by microphone level and recording conditions.',words_per_second:'Number of timestamped transcribed words ending in the one-second audio window, divided by window duration.'
+    };
+    function infoButton(label,description){
+      const button=document.createElement('button');button.type='button';button.className='info-button';button.textContent='i';button.setAttribute('aria-label',`About ${label}`);button.title=description;
+      button.addEventListener('click',(event)=>{
+        event.stopPropagation();const tip=document.getElementById('info-tooltip');
+        if(!tip.hidden&&tip.dataset.label===label){tip.hidden=true;return;}
+        tip.textContent=description;tip.dataset.label=label;tip.hidden=false;const rect=button.getBoundingClientRect();
+        tip.style.left=`${Math.max(10,Math.min(rect.left,window.innerWidth-tip.offsetWidth-10))}px`;
+        tip.style.top=`${rect.bottom+tip.offsetHeight+10<window.innerHeight?rect.bottom+6:Math.max(10,rect.top-tip.offsetHeight-6)}px`;
+      });return button;
+    }
+    document.addEventListener('click',()=>{document.getElementById('info-tooltip').hidden=true;});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('info-tooltip').hidden=true;});
     const video = document.getElementById('video');
     const overlay = document.getElementById('overlay');
     const eventFeed = document.getElementById('event-feed');
@@ -126,7 +148,9 @@ PAGE = r"""<!doctype html>
       const container=document.getElementById('measurement-stats');
       for (const [key,label,unit] of poseSpecs) {
         const card=document.createElement('div');card.className='stat-type';
-        const title=document.createElement('span');title.textContent=label;
+        const title=document.createElement('span');title.className='stat-label';title.textContent=label;
+        const poses=data.body_pose||[],coverage=poses.length?Math.round(100*poses.filter(p=>Number.isFinite(p[key])).length/poses.length):0;
+        title.append(infoButton(label,`${descriptions[key]} Available in ${coverage}% of sampled pose frames in this clip.`));
         const value=document.createElement('strong');value.textContent='—';
         card.append(title,value);container.append(card);measurementElements.set(key,{value,unit});
       }
@@ -134,7 +158,7 @@ PAGE = r"""<!doctype html>
       for(const [key,label,unit,color] of audioSpecs){
         const card=document.createElement('article'); card.className='audio-card';
         const header=document.createElement('div');header.className='audio-card-head';
-        const title=document.createElement('span');title.textContent=label;
+        const title=document.createElement('span');title.className='stat-label';title.textContent=label;title.append(infoButton(label,descriptions[key]));
         const value=document.createElement('strong');value.textContent='—';
         const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',`${label} with spoken words over time`);
         const strip=document.createElement('div');strip.className='word-strip';strip.setAttribute('aria-label',`${label} synchronized transcript`);
@@ -196,7 +220,7 @@ PAGE = r"""<!doctype html>
       let lo=0,hi=poses.length;
       while(lo<hi){const mid=(lo+hi)>>1;if(poses[mid].timestamp_ms<=t)lo=mid+1;else hi=mid;}
       const pose=lo && t-poses[lo-1].timestamp_ms<300 ? poses[lo-1] : {};
-      for(const [key,entry] of measurementElements){const v=audio[key] ?? pose[key];entry.value.textContent=Number.isFinite(v)?v.toFixed(1)+entry.unit:'—';}
+      for(const [key,entry] of measurementElements){const v=audio[key] ?? pose[key];entry.value.textContent=Number.isFinite(v)?v.toFixed(1)+entry.unit:'Not visible';}
       for(const [key,graph] of audioGraphs){const v=audio[key];graph.value.textContent=Number.isFinite(v)?v.toFixed(1)+graph.unit:'—';drawAudioGraph(key,graph,t);}
     }
     const liveStatus = document.getElementById('live-status');
@@ -205,7 +229,8 @@ PAGE = r"""<!doctype html>
     function initStats() {
       for (const signal of [...new Set([...Object.keys(labels), ...data.events.map(e=>e.signal)])]) {
         const card=document.createElement('div'); card.className='stat-type';
-        const label=document.createElement('span'); label.textContent=labels[signal] || signal;
+        const label=document.createElement('span'); label.className='stat-label'; label.textContent=labels[signal] || signal;
+        label.append(infoButton(labels[signal]||signal,descriptions[signal]||'Candidate interval from a model measurement.'));
         const value=document.createElement('strong'); value.textContent='0';
         card.append(label,value); typeStats.appendChild(card); countElements.set(signal,value);
       }
@@ -291,7 +316,8 @@ PAGE = r"""<!doctype html>
       if (seenEvents.has(key)) return;
       seenEvents.add(key);
       const item = document.createElement('article'); item.className='feed-item';
-      const name = document.createElement('div'); name.className='feed-name'; name.textContent=labels[event.signal] || event.signal;
+      const name = document.createElement('div'); name.className='feed-name stat-label'; name.textContent=labels[event.signal] || event.signal;
+      name.append(infoButton(labels[event.signal]||event.signal,descriptions[event.signal]||'Candidate interval from a model measurement.'));
       const time = document.createElement('div'); time.className='feed-time'; time.textContent=`${(event.start_ms/1000).toFixed(2)} s · duration ${event.duration_seconds.toFixed(2)} s`;
       const meta = document.createElement('div'); meta.className='feed-meta'; meta.textContent=`Peak signal ${Math.round(event.peak_score*100)} / 100 · ${event.peak_category}`;
       item.append(name,time,meta);
@@ -365,6 +391,7 @@ PAGE = r"""<!doctype html>
 
     fetch('/api/data').then(response=>{ if(!response.ok) throw new Error('Could not load analysis data'); return response.json(); }).then(payload=>{
       data=payload;
+      document.getElementById('total-info').append(infoButton('Total detections','Number of candidate intervals whose start time has passed. Overlapping signal types are counted separately; these are model observations.'));
       initStats();
       initMeasurements();
       document.getElementById('filename').textContent=`${data.subject_name} · ${data.video_file}`;

@@ -324,6 +324,28 @@ def explore_blendshape_events(
     from .head_motion import measure_head_motion
     head_rows, head_events = measure_head_motion(source_path, fps)
     events.extend(head_events)
+    directional_signals = ('gaze_left','gaze_right','gaze_up','gaze_down')
+    # Count long directional intervals once, under a more specific label.
+    for event in events:
+        if event['signal'] in directional_signals and event['duration_seconds'] >= 1.5:
+            direction = event['signal'].removeprefix('gaze_')
+            event['peak_category'] = f'{direction} direction estimate · {event["peak_category"]}'
+            event['signal'] = 'sustained_gaze'
+    if all(s in smoothed_signals for s in directional_signals) and len(head_rows) == len(rows):
+        yaws = _smooth_valid_runs([r['yaw_proxy_deg'] for r in head_rows],window_frames)
+        pitches = _smooth_valid_runs([r['pitch_proxy_deg'] for r in head_rows],window_frames)
+        scores = []
+        for index,(yaw,pitch) in enumerate(zip(yaws,pitches)):
+            eye = [smoothed_signals[s][index] for s in directional_signals]
+            if yaw is None or pitch is None or any(v is None for v in eye):
+                scores.append(None)
+            elif abs(yaw) <= 16 and abs(pitch) <= 18:
+                scores.append(1-max(eye))
+            else:
+                scores.append(0.0)
+        events.extend(_find_events(scores,timestamps_ms,['near-frontal head and low eye-direction scores']*len(scores),
+                                  signal='camera_facing_gaze',threshold=.75,release_threshold=.70,
+                                  minimum_duration_seconds=.65,frame_period_ms=frame_period_ms))
     base_fields = [
         ("video_file", pa.string()),
         ("video_sha256", pa.string()),

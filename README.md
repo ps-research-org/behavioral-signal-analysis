@@ -49,6 +49,8 @@ The expanded movement analysis flags brow raising/lowering/asymmetry, squinting,
 
 The middle-ground movement profile uses a 0.35 score floor for most movements, 150 ms minimum duration and a 0.14 deviation from the clip median. Lip compression uses a bilateral mean score of at least 0.48 and a continuous interval of at least 550 ms, excluding more open-jaw frames; lip pursing requires 0.60 and 400 ms. Eye-direction candidates have separate thresholds and frames with closed eyes are excluded. `head_motion.parquet` stores approximate yaw, pitch and roll proxies derived from the 3D landmarks, with changes referenced to the clip median. Head lowering is an orientation candidate only; these measurements cannot independently establish chin tucking or exact gaze targets. Review the remaining intervals against the footage before tuning further.
 
+Head nod and shake candidates flag a measurable pitch or yaw excursion followed by an opposite return, respectively. Directional gaze intervals of at least 1.5 seconds are labeled sustained gaze. Camera-facing candidates require near-frontal head orientation and low directional eye scores for 650 ms or longer; the estimator cannot establish exact eye contact. The existing movement thresholds are independent of these additional event types.
+
 New landmark runs use `face_landmarks/<run_id>/landmarks.parquet`. Existing landmark files remain readable. Expression results retain the short `frame_signals.parquet` and `candidate_events.parquet` names inside their run folders. Local development retains only the latest successful run per video and analysis stage; earlier recognized runs are deleted after replacement succeeds. Set `BSA_KEEP_RUN_HISTORY=1` before running an analysis to retain history. Raw videos and other stages are unaffected.
 
 ## Additional model evaluation
@@ -62,6 +64,8 @@ Install the acoustic libraries with `uv sync --group notebook --group audio --gr
 - `multimodal_timeline`: joins facial candidate event counts, body measures, acoustic measurements and words on a shared one-second timeline. The SQL definition `multimodal_windows.sql` is ready for eventual ingestion, but no database upload is performed.
 
 The review dashboard shows shoulder and torso angle above the video; four synchronized audio graphs appear below the subtitles, with a rolling eight-second window and a readable chronological word strip under each graph. The current word is highlighted and each word can seek to its timestamp. All new runs use `YYYY_MM_DD_HH_MM_SS` (UTC), with microseconds appended only if needed to avoid collisions.
+
+Every detection and measurement card includes an information button. Torso lean is unavailable in cropped footage when both shoulder and hip landmarks are not visible; the card labels those samples as not visible and its information button reports clip coverage.
 
 ### Optional neural speech representations
 

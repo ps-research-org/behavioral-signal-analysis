@@ -7,6 +7,45 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 
+def reversal_events(values, timestamps, signal, amplitude):
+    """Flag a substantial excursion followed by an opposite return in a continuous track."""
+    events=[]
+    start=0
+    while start<len(values):
+        if values[start] is None:
+            start+=1; continue
+        end=start+1
+        while end<len(values) and values[end] is not None:
+            end+=1
+        pivots=[start]; direction=0; extreme=start
+        for i in range(start+1,end):
+            if direction==0:
+                if abs(values[i]-values[extreme])>=amplitude:
+                    direction=1 if values[i]>values[extreme] else -1; extreme=i
+            elif direction*(values[i]-values[extreme])>0:
+                extreme=i
+            elif direction*(values[extreme]-values[i])>=amplitude:
+                pivots.append(extreme); direction=-direction; extreme=i
+        if extreme!=pivots[-1]: pivots.append(extreme)
+        for a,b,c in zip(pivots,pivots[1:],pivots[2:]):
+            first=values[b]-values[a]; second=values[c]-values[b]
+            duration=timestamps[c]-timestamps[a]
+            if (first*second<0 and min(abs(first),abs(second))>=amplitude and
+                300<=duration<=1800 and timestamps[b]-timestamps[a]>=100 and
+                timestamps[c]-timestamps[b]>=100 and abs(values[c]-values[a])<=abs(first)*.75):
+                score=min(1.0,min(abs(first),abs(second))/25)
+                event={'signal':signal,'start_ms':timestamps[a],'end_ms':timestamps[c],
+                       'duration_seconds':duration/1000,'peak_score':score,'threshold':amplitude/25,
+                       'peak_category':'head orientation reversal proxy'}
+                if events and event['start_ms']<=events[-1]['end_ms']:
+                    previous=events[-1]; previous['end_ms']=event['end_ms']
+                    previous['duration_seconds']=(previous['end_ms']-previous['start_ms'])/1000
+                    previous['peak_score']=max(previous['peak_score'],score)
+                else: events.append(event)
+        start=end
+    return events
+
+
 def measure_head_motion(path: Path, fps: float) -> tuple[list[dict], list[dict]]:
     """Estimate relative orientation, not calibrated camera-space head pose."""
     from .expression_events import _find_events, _smooth_valid_runs
@@ -53,6 +92,9 @@ def measure_head_motion(path: Path, fps: float) -> tuple[list[dict], list[dict]]
         baseline = median(present)
         for row, value in zip(measurements, values):
             row[f'{axis}_relative_deg'] = value-baseline if value is not None else None
+        if axis in ('yaw','pitch'):
+            events.extend(reversal_events(values,timestamps,'head_shake' if axis=='yaw' else 'head_nod',
+                                          10.0 if axis=='yaw' else 8.0))
         for sign, signal in zip((-1,1), directions):
             scores = [min(1.0, max(0.0, sign*(v-baseline)/(angle_threshold*2)))
                       if v is not None else None for v in values]
