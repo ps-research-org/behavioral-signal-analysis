@@ -30,9 +30,13 @@ DEFAULT_SIGNAL_GROUPS = {
     "gaze_down": ("eyeLookDownLeft", "eyeLookDownRight"),
 }
 
-MINIMUM_DURATIONS = {"lip_press": 0.5, "eye_blink": 0.06,
-                     "gaze_left": 0.10, "gaze_right": 0.10,
-                     "gaze_up": 0.10, "gaze_down": 0.10}
+DEFAULT_THRESHOLDS = {signal: .40 for signal in DEFAULT_SIGNAL_GROUPS}
+DEFAULT_THRESHOLDS.update({"lip_press": .65, "lip_pucker": .70, "eye_blink": .60,
+                           "gaze_left": .48, "gaze_right": .48,
+                           "gaze_up": .48, "gaze_down": .48, "eye_squint": .50})
+MINIMUM_DURATIONS = {"lip_press": .70, "lip_pucker": .65, "eye_blink": .06,
+                     "gaze_left": .22, "gaze_right": .22,
+                     "gaze_up": .22, "gaze_down": .22}
 
 
 def summarize_eye_events(events, timestamps_ms, valid, *, slow_seconds=0.5,
@@ -145,11 +149,11 @@ def explore_blendshape_events(
     input_path: Path | str,
     output_dir: Path | str | None = None,
     *,
-    thresholds: dict[str, float],
+    thresholds: dict[str, float] | None = None,
     signal_groups: dict[str, tuple[str, ...]] | None = None,
     smoothing_window_seconds: float = 0.1,
-    minimum_event_duration_seconds: float = 0.1,
-    release_ratio: float = 0.8,
+    minimum_event_duration_seconds: float = 0.20,
+    release_ratio: float = 0.85,
 ) -> dict:
     """Smooth selected blendshape signals, flag candidate events, and save Parquet.
 
@@ -158,6 +162,7 @@ def explore_blendshape_events(
     """
     source_path = Path(input_path).expanduser().resolve(strict=True)
     groups = signal_groups or DEFAULT_SIGNAL_GROUPS
+    thresholds = thresholds if thresholds is not None else {s: DEFAULT_THRESHOLDS.get(s,.40) for s in groups}
     if smoothing_window_seconds < 0 or minimum_event_duration_seconds < 0:
         raise ValueError("Smoothing and minimum event duration must be non-negative.")
     if not 0 < release_ratio <= 1:
@@ -242,6 +247,12 @@ def explore_blendshape_events(
                     value = sum(v for _, v in present) / len(present)
                 if signal == 'brow_asymmetry' and len(present) == 2:
                     value = abs(present[0][1] - present[1][1])
+                if signal == 'lip_press':
+                    if len(present) != 2 or scores.get('jawOpen', 0) > .20:
+                        raw_signals[signal].append(None)
+                        peak_categories[signal].append(None)
+                        continue
+                    value = sum(v for _,v in present)/2
                 raw_signals[signal].append(value)
                 peak_categories[signal].append(category)
             else:
@@ -256,8 +267,8 @@ def explore_blendshape_events(
     events = []
     for signal, scores in smoothed_signals.items():
         baseline = median([v for v in scores if v is not None]) if any(v is not None for v in scores) else 0
-        threshold = min(0.95, max(thresholds[signal], baseline + 0.12)) if signal != 'eye_blink' else thresholds[signal]
-        release_threshold = threshold * release_ratio
+        threshold = min(0.95, max(thresholds[signal], baseline + 0.16)) if signal != 'eye_blink' else thresholds[signal]
+        release_threshold = threshold * (max(release_ratio,.92) if signal in ('lip_press','lip_pucker') else release_ratio)
         signal_events = _find_events(
             raw_signals[signal] if signal == 'eye_blink' else scores,
             timestamps_ms,
@@ -292,8 +303,8 @@ def explore_blendshape_events(
                 dy = gaze[i][1] - gaze[i-lag][1]
                 shifts[i] = min(1.0, (dx*dx+dy*dy)**.5)
         events.extend(_find_events(shifts, timestamps_ms, ['eye-direction score change']*len(shifts),
-                                  signal='rapid_gaze_shift', threshold=.45, release_threshold=.28,
-                                  minimum_duration_seconds=.08, frame_period_ms=frame_period_ms))
+                                  signal='rapid_gaze_shift', threshold=.55, release_threshold=.38,
+                                  minimum_duration_seconds=.10, frame_period_ms=frame_period_ms))
 
     video_file = rows[0]["video_file"]
     video_sha256 = rows[0]["video_sha256"]

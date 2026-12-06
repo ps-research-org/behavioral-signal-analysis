@@ -41,6 +41,13 @@ PAGE = r"""<!doctype html>
     #detection-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(106px,1fr)); gap:5px; flex:1; min-width:0; }
     .stat-type { display:flex; align-items:center; justify-content:space-between; gap:5px; padding:5px 7px; background:#202630; border:1px solid var(--line); border-radius:8px; font-size:11px; line-height:1.2; }
     .stat-type strong { color:var(--accent); font-size:15px; font-variant-numeric:tabular-nums; }
+    .audio-section { margin:10px 0; }
+    .audio-section h2 { font-size:15px; margin:0 0 8px; }
+    .audio-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .audio-card { background:#171c24; border:1px solid var(--line); border-radius:9px; padding:9px; min-width:0; }
+    .audio-card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; font-weight:600; }
+    .audio-card-head strong { font-size:16px; color:var(--accent); font-variant-numeric:tabular-nums; }
+    .audio-card canvas { display:block; width:100%; height:163px; }
     main { display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:18px; padding:18px; max-width:1700px; margin:auto; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
     .video-panel { padding:14px; }
@@ -64,7 +71,7 @@ PAGE = r"""<!doctype html>
     .empty { padding:18px 8px; color:var(--muted); }
     .loading { padding:30px; color:var(--muted); }
     @media (max-width:900px) { main { grid-template-columns:1fr; } aside { max-height:55vh; } header { padding:14px; } }
-    @media (max-width:540px) { .detection-stats { flex-direction:column; } .stat-total { flex:auto; } }
+    @media (max-width:540px) { .detection-stats { flex-direction:column; } .stat-total { flex:auto; } .audio-grid { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
@@ -77,14 +84,19 @@ PAGE = r"""<!doctype html>
         <div class="stat-total"><div class="stat-kicker">Total detections</div><div id="detection-total">0</div></div>
         <div id="detection-types"></div>
       </div>
-      <div class="detection-stats" aria-label="Current audio and body measurements">
-        <div class="stat-total"><div class="stat-kicker">Current measurements</div><div class="note">One-second audio window</div></div>
+      <div class="detection-stats" aria-label="Current posture measurements">
+        <div class="stat-total"><div class="stat-kicker">Posture</div></div>
         <div id="measurement-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;flex:1"></div>
       </div>
       <div class="video-stage">
         <video id="video" controls playsinline preload="metadata" src="/video"></video>
       </div>
       <div id="subtitle" class="live-status" style="font-size:18px;text-align:center;min-height:56px"></div>
+      <section class="audio-section" aria-label="Synchronized audio graphs">
+        <h2>Audio measurements</h2>
+        <div id="audio-graphs" class="audio-grid"></div>
+        <div class="note">Time runs left to right. Words appear at their estimated start times beneath each graph. Audio values are measured in one-second windows.</div>
+      </section>
       <div id="live-status" class="live-status">Loading frame signals…</div>
       <div class="note">Counts include candidate intervals whose onset has passed. Candidate events are model observations; transcript timing is approximate.</div>
     </section>
@@ -102,15 +114,68 @@ PAGE = r"""<!doctype html>
     const typeStats = document.getElementById('detection-types');
     const countElements = new Map();
     const measurementElements = new Map();
-    const measurementSpecs = [['pitch_hz','Pitch',' Hz'],['pitch_std_hz','Pitch variation',' Hz'],['rms_dbfs','Audio level',' dBFS'],['words_per_second','Words / second',''],['shoulder_angle_deg','Shoulder angle','°'],['torso_lean_deg','Torso lean','°']];
+    const poseSpecs = [['shoulder_angle_deg','Shoulder angle','°'],['torso_lean_deg','Torso lean','°']];
+    const audioSpecs = [['pitch_hz','Pitch',' Hz','#87d7ca'],['pitch_std_hz','Pitch variation',' Hz','#83b9ff'],['rms_dbfs','Audio level',' dBFS','#ffb263'],['words_per_second','Words / second','','#d6a8ff']];
+    const audioGraphs = new Map();
     function initMeasurements() {
       const container=document.getElementById('measurement-stats');
-      for (const [key,label,unit] of measurementSpecs) {
+      for (const [key,label,unit] of poseSpecs) {
         const card=document.createElement('div');card.className='stat-type';
         const title=document.createElement('span');title.textContent=label;
         const value=document.createElement('strong');value.textContent='—';
         card.append(title,value);container.append(card);measurementElements.set(key,{value,unit});
       }
+      const graphs=document.getElementById('audio-graphs');
+      for(const [key,label,unit,color] of audioSpecs){
+        const card=document.createElement('article'); card.className='audio-card';
+        const header=document.createElement('div');header.className='audio-card-head';
+        const title=document.createElement('span');title.textContent=label;
+        const value=document.createElement('strong');value.textContent='—';
+        const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',`${label} with spoken words over time`);
+        header.append(title,value);card.append(header,canvas);graphs.append(card);
+        const values=(data.acoustic||[]).map(r=>r[key]).filter(Number.isFinite);
+        const min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1;
+        const padding=Math.max((max-min)*.08,.1);
+        audioGraphs.set(key,{canvas,value,unit,color,min:min-padding,max:max+padding});
+      }
+    }
+    function drawAudioGraph(key,graph,t){
+      const {canvas,color,min,max}=graph;
+      const ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
+      if(!w||!h)return;
+      if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
+      const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+      const left=43,right=w-7,top=10,bottom=76,span=8000,start=Math.max(0,t-6500),end=start+span;
+      const x=ms=>left+(ms-start)/span*(right-left),y=v=>bottom-(v-min)/(max-min)*(bottom-top);
+      ctx.font='10px -apple-system, BlinkMacSystemFont, sans-serif';ctx.textBaseline='middle';
+      for(let i=0;i<3;i++){
+        const v=min+(max-min)*i/2,py=y(v);ctx.strokeStyle='#303844';ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
+        ctx.fillStyle='#a2a9b6';ctx.textAlign='right';ctx.fillText(v.toFixed(1),left-4,py);
+      }
+      ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();ctx.strokeStyle=color;ctx.lineWidth=1.7;ctx.beginPath();
+      let previous=null;
+      for(const r of (data.acoustic||[])){
+        if(r.end_ms<=start)continue;if(r.start_ms>t||r.start_ms>end)break;
+        const v=r[key];if(!Number.isFinite(v)){previous=null;continue;}
+        const a=x(Math.max(start,r.start_ms)),b=x(Math.min(t,end,r.end_ms)),py=y(v);
+        if(previous!==null&&Math.abs(previous-r.start_ms)<2){ctx.lineTo(a,py);}else ctx.moveTo(a,py);
+        ctx.lineTo(b,py);previous=r.end_ms;
+      }
+      ctx.stroke();ctx.restore();
+      const playX=x(t);ctx.strokeStyle='#f4f5f7';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(playX,top);ctx.lineTo(playX,h-15);ctx.stroke();ctx.setLineDash([]);
+      ctx.strokeStyle='#46505c';ctx.beginPath();ctx.moveTo(left,85);ctx.lineTo(right,85);ctx.stroke();
+      ctx.textAlign='left';ctx.font='10px -apple-system, BlinkMacSystemFont, sans-serif';
+      const laneEnds=[left,left,left,left];
+      ctx.save();ctx.beginPath();ctx.rect(left,88,right-left,h-104);ctx.clip();
+      for(const word of (data.words||[])){
+        if(word.end_ms<start||word.start_ms>t)continue;
+        const text=word.text.trim(),px=Math.max(left,x(word.start_ms)),size=ctx.measureText(text).width;
+        let lane=laneEnds.findIndex(v=>v<=px);if(lane<0)lane=laneEnds.indexOf(Math.min(...laneEnds));
+        const drawX=Math.max(px,laneEnds[lane]);if(drawX>=right)continue;
+        ctx.fillStyle=word.start_ms<=t&&t<word.end_ms?'#87d7ca':'#d9dfe8';ctx.fillText(text,drawX,96+lane*13);
+        laneEnds[lane]=drawX+size+4;
+      }
+      ctx.restore();ctx.fillStyle='#a2a9b6';ctx.textAlign='left';ctx.fillText(`${(start/1000).toFixed(1)}s`,left,h-7);ctx.textAlign='right';ctx.fillText(`${(end/1000).toFixed(1)}s`,right,h-7);
     }
     function updateMeasurements(seconds) {
       const t=seconds*1000;
@@ -120,6 +185,7 @@ PAGE = r"""<!doctype html>
       while(lo<hi){const mid=(lo+hi)>>1;if(poses[mid].timestamp_ms<=t)lo=mid+1;else hi=mid;}
       const pose=lo && t-poses[lo-1].timestamp_ms<300 ? poses[lo-1] : {};
       for(const [key,entry] of measurementElements){const v=audio[key] ?? pose[key];entry.value.textContent=Number.isFinite(v)?v.toFixed(1)+entry.unit:'—';}
+      for(const [key,graph] of audioGraphs){const v=audio[key];graph.value.textContent=Number.isFinite(v)?v.toFixed(1)+graph.unit:'—';drawAudioGraph(key,graph,t);}
     }
     const liveStatus = document.getElementById('live-status');
     let data = null;

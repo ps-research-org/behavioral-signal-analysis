@@ -41,9 +41,9 @@ def measure_head_motion(path: Path, fps: float) -> tuple[list[dict], list[dict]]
     timestamps = [r['timestamp_ms'] for r in measurements]
     events = []
     for axis, directions, angle_threshold in (
-        ('yaw', ('head_turn_left', 'head_turn_right'), 12.0),
-        ('pitch', ('head_pitch_up', 'head_pitch_down'), 10.0),
-        ('roll', ('head_tilt_left', 'head_tilt_right'), 8.0),
+        ('yaw', ('head_turn_left', 'head_turn_right'), 15.0),
+        ('pitch', ('head_pitch_up', 'head_pitch_down'), 13.0),
+        ('roll', ('head_tilt_left', 'head_tilt_right'), 10.0),
     ):
         field = f'{axis}_proxy_deg'
         values = _smooth_valid_runs([r[field] for r in measurements], max(1, round(fps*.15)))
@@ -58,6 +58,6 @@ def measure_head_motion(path: Path, fps: float) -> tuple[list[dict], list[dict]]
                       if v is not None else None for v in values]
             candidates = _find_events(scores, timestamps, [f'{axis} orientation proxy']*len(scores),
                                       signal=signal, threshold=.5, release_threshold=.35,
-                                      minimum_duration_seconds=.20, frame_period_ms=1000/fps)
+                                      minimum_duration_seconds=.35, frame_period_ms=1000/fps)
             events.extend(candidates)
     return measurements, events
