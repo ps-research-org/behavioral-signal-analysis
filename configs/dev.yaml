@@ -1,0 +1,5 @@
+environment: dev
+catalog: workspace
+bronze_schema: bronze_dev
+silver_schema: silver_dev
+gold_schema: gold_dev

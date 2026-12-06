@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# Packaging and tooling
+.build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local data and credentials
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+
+# Databricks local state
+.databricks/
