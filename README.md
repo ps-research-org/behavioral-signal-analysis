@@ -14,6 +14,21 @@ uv sync --group dev --group notebook
 uv run jupyter lab
 ```
 
+## Deploy the review dashboard to Railway
+
+Railway detects the root `Dockerfile` and `railway.json` when the repository's `main` branch is connected. The image installs the locked Python review dependencies; it does not run the local analysis models during startup. The service listens on Railway's injected `PORT`, binds to `0.0.0.0`, and responds to `/health` even if no research data has been attached.
+
+In the Railway service:
+
+1. Set `BSA_DASHBOARD_PASSWORD` to a strong password in **Variables**. Optionally set `BSA_DASHBOARD_USERNAME` (default: `research`). The browser will request these credentials before serving the catalog, video, or analysis data.
+2. Ensure the service source is the repository root; clear any old custom start command so Railway uses the Dockerfile's command (`python -m behavioral_signal_analysis.hosted_dashboard`). Generate an HTTPS domain under **Settings → Networking**.
+3. Attach a persistent volume at `/data` (the image's default `BSA_DATA_DIR`). The application also supports overriding `BSA_DATA_DIR` with another mount path.
+4. Upload the desired source videos and the corresponding processed files to that volume using Railway's volume file tools. Preserve the existing relative paths, such as `source_videos/<subject>/<video>.mp4` and `processed/subjects/<subject_slug>/videos/<video_id>/...`. Raw media, model weights, and generated data are excluded from GitHub and the Docker build. Upload only data you have permission to store on the hosted service.
+
+The hosted subject library discovers completed expression analysis files and opens the latest run for each video. A newly started service without files displays a setup message after authentication instead of crashing. The local development dashboard continues to support its existing per-video launch command.
+
+See [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles), [healthchecks](https://docs.railway.com/deployments/healthchecks), and [volumes](https://docs.railway.com/volumes) for platform configuration.
+
 Open `src/notebooks/01_source_video_exploration.ipynb`. Add each video under a subject-named folder such as `data/source_videos/john-wayne-gacy/`. The notebook lists supported local videos by relative path. If there is more than one, set `VIDEO_INDEX` in the playback cell to choose one (0 is the first listed video). The media directory is ignored by Git, so video files stay local and do not get pushed to GitHub.
 
 The notebook embeds the selected video in its output for playback. Avoid saving a large embedded video output into the notebook file; clear the output before committing notebook changes.

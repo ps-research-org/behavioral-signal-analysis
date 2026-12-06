@@ -6,6 +6,7 @@ import argparse
 from hashlib import sha256
 import json
 import mimetypes
+import os
 import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,8 +17,9 @@ import pyarrow.parquet as pq
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROCESSED_SUBJECTS_DIR = PROJECT_ROOT / "data" / "processed" / "subjects"
-SOURCE_VIDEO_DIR = PROJECT_ROOT / "data" / "source_videos"
+DATA_ROOT = Path(os.environ.get('BSA_DATA_DIR', str(PROJECT_ROOT / 'data'))).expanduser()
+PROCESSED_SUBJECTS_DIR = DATA_ROOT / "processed" / "subjects"
+SOURCE_VIDEO_DIR = DATA_ROOT / "source_videos"
 SIGNALS = ("jaw_open", "mouth_smile", "mouth_frown", "brow_down", "eye_blink", "eye_squint", "brow_raise", "brow_asymmetry", "lip_press", "lip_pucker", "mouth_corner", "jaw_lateral", "nose_wrinkle")
 
 
@@ -591,6 +593,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, no-store")
         self.send_header("Content-Length", str(length))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
