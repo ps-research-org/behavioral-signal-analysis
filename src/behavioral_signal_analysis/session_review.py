@@ -7,7 +7,7 @@ import sqlite3
 
 REVIEW_PATH = "/experiments/session-review"
 API_PATH = "/api/experiment-session"
-ASSETS = Path(__file__).with_name("review_assets")
+from .web_assets import serve_frontend
 RESPONSES = (
     {"id": "q01", "start": 0, "end": 4, "question": "What did you notice first?",
      "transcript": "I noticed the color bars."},
@@ -58,12 +58,11 @@ def save_correction(directory: Path, payload: dict) -> None:
 
 
 def reply_json(handler, status: int, data: dict, *, head=False) -> None:
-    handler._reply(status, json.dumps(data).encode(), "application/json", head=head)
+    handler.reply(status, json.dumps(data).encode(), "application/json", head=head)
 
 
 def route_review(handler, route: str, *, head=False) -> bool:
-    if route not in {REVIEW_PATH, API_PATH, API_PATH + "/video",
-                      REVIEW_PATH + "/app.js", REVIEW_PATH + "/app.css"}:
+    if route not in {REVIEW_PATH, API_PATH, API_PATH + "/video"}:
         return False
     directory = fixture_directory()
     if directory is None:
@@ -80,17 +79,7 @@ def route_review(handler, route: str, *, head=False) -> bool:
         else:
             reply_json(handler, 404, {"error": "Synthetic video is missing."}, head=head)
     else:
-        name, media_type = {
-            REVIEW_PATH: ("index.html", "text/html"),
-            REVIEW_PATH + "/app.js": ("app.js", "text/javascript"),
-            REVIEW_PATH + "/app.css": ("app.css", "text/css"),
-        }[route]
-        try:
-            content = (ASSETS / name).read_bytes()
-        except OSError:
-            reply_json(handler, 503, {"error": "Build the review frontend to continue."}, head=head)
-        else:
-            handler._reply(200, content, f"{media_type}; charset=utf-8", head=head)
+        serve_frontend(handler, "index.html", head=head)
     return True
 
 

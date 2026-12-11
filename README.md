@@ -49,6 +49,7 @@ See [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles), [healthc
 To review previously generated results without running the pipeline again, start from the project root:
 
 ```bash
+(cd frontend && npm ci && npm run build)
 uv run python -m behavioral_signal_analysis.signal_dashboard
 ```
 
@@ -126,13 +127,16 @@ videos. This preview uses a local password and listens on loopback.
 
 ```bash
 uv sync --locked
+(cd frontend && npm ci && npm run build)
 BSA_DATA_DIR="$HOME/dev/behavioral-signal-analysis/data" \
   BSA_LISTEN_HOST=127.0.0.1 PORT=8090 BSA_DASHBOARD_PASSWORD=local-preview \
   uv run --no-sync python -m behavioral_signal_analysis.hosted_dashboard
 ```
 
 Open http://127.0.0.1:8090/ and sign in as `research` with `local-preview`.
-Run `uv run --no-sync pytest` from the same checkout.
+Run `uv run --no-sync pytest` from the same checkout. Rebuild with
+`(cd frontend && npm run build)` after editing frontend files, then refresh.
+The Dockerfile builds the same React frontend and serves it through Python.
 
 The research pilot is in draft. For a technical rehearsal, use a disposable
 directory and check that the external recorder captures both tones and the
@@ -148,10 +152,9 @@ uv run --no-sync python -m behavioral_signal_analysis.question_runner \
 Keep the condition mapping, media, and annotations private. Wait for the
 protocol lock before beginning experimental recordings.
 
-### React session review
+### Synthetic session review
 
-Build the frontend once with `(cd frontend && npm ci && npm run build)`.
-Use FFmpeg to generate a short local test clip. It contains color patterns
+The React build above includes the synthetic session review. Use FFmpeg to generate a short local test clip. It contains color patterns
 and the response transcripts are synthetic fixture text.
 
 ```bash

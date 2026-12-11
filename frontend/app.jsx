@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
+import { VideoReview } from './video-review';
+import { Overview, Catalog, Experiments } from './pages';
 
 const endpoint = '/api/experiment-session';
 const time = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -74,11 +76,7 @@ function Review() {
     }
   }
 
-  return <main>
-    <nav aria-label="Main navigation">
-      <a href="/">Overview</a><a href="/videos">Video Analysis</a>
-      <a href="/experiments">Research Experiments</a>
-    </nav>
+  return <>
     <header>
       <a href="/experiments/deception_pilot_001">← Back to experiment</a>
       <h1>Session review</h1>
@@ -122,7 +120,25 @@ function Review() {
         </form>
       </section>
     </div>}
+  </>;
+}
+
+function App() {
+  const path = location.pathname;
+  const standalone = path === '/review' && !new URLSearchParams(location.search).has('analysis');
+  const section = path === '/review' || path === '/videos' ? '/videos'
+    : path.startsWith('/experiments') ? '/experiments' : '/';
+  const Page = path === '/review' ? VideoReview : path === '/videos' ? Catalog
+    : path === '/experiments/session-review' ? Review : section === '/experiments'
+      ? Experiments : Overview;
+  return <main className={path === '/review' ? 'wide' : undefined}>
+    {!standalone && <nav aria-label="Main navigation">
+      {[[ '/', 'Overview'], ['/videos', 'Video Analysis'], ['/experiments', 'Research Experiments']]
+        .map(([href, label]) => <a key={href} href={href}
+          aria-current={href === section ? 'page' : undefined}>{label}</a>)}
+    </nav>}
+    <Page />
   </main>;
 }
 
-createRoot(document.getElementById('root')).render(<Review />);
+createRoot(document.getElementById('root')).render(<App />);

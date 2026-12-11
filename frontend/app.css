@@ -24,3 +24,9 @@ textarea{display:block;width:100%;margin:8px 0 12px;resize:vertical}
 form [role=status]{margin-left:12px;color:var(--accent)}
 [role=alert]{color:#ffc7b6}
 @media(max-width:700px){.workspace{grid-template-columns:1fr}}
+
+nav [aria-current=page]{color:#f3f5f9;font-weight:700;text-decoration-thickness:2px;text-underline-offset:4px}
+.page-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px}
+.method{margin-top:18px}
+dt{font-weight:650}
+dd{margin:0 0 7px}
