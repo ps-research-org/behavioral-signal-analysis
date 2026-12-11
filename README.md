@@ -170,7 +170,14 @@ uv run --no-sync python -m behavioral_signal_analysis.experiments.answer_review 
 ```
 
 Press Space or Enter to begin. After the neutral baseline, listen to the
-spoken question, answer aloud, then press Space or Enter to advance. Wait for
+spoken question and answer aloud. By default the runner uses the Mac's default
+microphone to advance after audible input followed by three seconds of quiet.
+The five-second recovery period still follows. Space or Enter advances manually
+if the room is noisy or you want to skip a question. Allow microphone access
+if macOS prompts. The runner discards microphone samples and logs an advance
+event separately from the actual speech end. For longer thinking pauses, use
+`--silence-seconds 5`, or add `--manual-advance` to use the keys only. Use the
+same advance settings for comparable sessions. Wait for
 the end tone before stopping the recording. The runner saves question order
 and event timestamps. It leaves recording to your external recorder.
 

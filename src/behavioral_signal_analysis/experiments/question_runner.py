@@ -1,6 +1,8 @@
 """Standalone macOS interview runner for externally recorded pilot sessions."""
 
 import argparse
+from collections import deque
+from math import isfinite
 import json
 import random
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..algorithms.behavioral_deviation import CONFIG
+from .end_of_answer import EndOfAnswer
 from .narration import DEFAULT_SPEED, DEFAULT_VOICE, PREVIEW_TEXT, Narrator
 
 QUESTION_BANK_VERSION = "everyday-v2"
@@ -142,7 +145,7 @@ def question_sets(seed: int) -> list[list[dict]]:
 
 
 def run(root: Path, session_number: int, seed: int, voice: str, *,
-        rehearsal: bool = False, model_directory: Path | None = None) -> None:
+        rehearsal: bool = False, model_directory: Path | None = None, endpoint: EndOfAnswer | None = None) -> None:
     session_id = f"session_{session_number:03d}"
     directory = root / "sessions" / session_id
     if (directory / "protocol").exists():
@@ -153,7 +156,7 @@ def run(root: Path, session_number: int, seed: int, voice: str, *,
     settings = {"engine": "macos_say", "voice": voice}
     if model_directory is None:
         commands = [["say", "-v", voice, question["text"]] for question in questions]
-        play_session(directory, seed, questions, commands, settings)
+        play_session(directory, seed, questions, commands, settings, endpoint)
         return
 
     settings = {"engine": "kokoro-v1.0", "voice": voice, "speed": DEFAULT_SPEED,
@@ -166,10 +169,10 @@ def run(root: Path, session_number: int, seed: int, voice: str, *,
             clip = Path(temporary) / (question["id"] + ".wav")
             narrator.render(question["text"], clip)
             commands.append(["afplay", str(clip)])
-        play_session(directory, seed, questions, commands, settings)
+        play_session(directory, seed, questions, commands, settings, endpoint)
 
 
-def play_session(directory, seed, questions, commands, settings) -> None:
+def play_session(directory, seed, questions, commands, settings, endpoint) -> None:
     import tkinter as tk
 
     session_id = directory.name
@@ -183,6 +186,8 @@ def play_session(directory, seed, questions, commands, settings) -> None:
     question_index = 0
     accepting_at = 0.0
     start = time.monotonic()
+    levels = deque(maxlen=100)
+    microphone = None
 
     def log(event, **fields):
         with (protocol / "events.jsonl").open("a", encoding="utf-8") as stream:
@@ -211,6 +216,43 @@ def play_session(directory, seed, questions, commands, settings) -> None:
         sound = "Glass" if name == "start" else "Ping"
         audio(["afplay", f"/System/Library/Sounds/{sound}.aiff"], finished)
 
+    def start_microphone():
+        nonlocal microphone
+        if endpoint is None:
+            return
+        try:
+            import sounddevice as sd
+            import numpy as np
+
+            rate = int(sd.query_devices(kind="input")["default_samplerate"])
+
+            def measure(samples, frames, _timing, status):
+                if not status:
+                    rms = float(np.sqrt(np.mean(samples * samples)))
+                    levels.append((rms, frames / rate))
+
+            microphone = sd.InputStream(
+                channels=1, samplerate=rate, blocksize=max(1, rate // 20),
+                dtype="float32", callback=measure,
+            )
+            microphone.start()
+        except (ImportError, OSError, ValueError, RuntimeError) as error:
+            if microphone is not None:
+                microphone.close()
+            microphone = None
+            print(f"Microphone unavailable: {error}. Use Space or Enter.", flush=True)
+
+    def poll_microphone():
+        if phase == "response" and time.monotonic() >= accepting_at and microphone is not None:
+            while levels:
+                rms, duration = levels.popleft()
+                if endpoint.observe(rms, duration):
+                    finish_response()
+                    break
+        else:
+            levels.clear()
+        window.after(50, poll_microphone)
+
     def ask():
         question = questions[question_index]
         label.config(text="Listen")
@@ -221,7 +263,11 @@ def play_session(directory, seed, questions, commands, settings) -> None:
             log("question_audio_end", question_id=question["id"])
             phase = "response"
             accepting_at = time.monotonic() + 0.4
-            label.config(text="Respond, then press Space or Enter")
+            if endpoint is not None:
+                endpoint.reset()
+                levels.clear()
+            label.config(text="Respond aloud, or press Space or Enter"
+                         if microphone is not None else "Respond, then press Space or Enter")
         audio(commands[question_index], respond)
 
     def begin():
@@ -236,7 +282,10 @@ def play_session(directory, seed, questions, commands, settings) -> None:
             (directory / folder).mkdir(exist_ok=True)
         (protocol / "questions.json").write_text(json.dumps(
             {"seed": seed, "voice": settings["voice"], "narration": settings,
-             "question_bank_version": QUESTION_BANK_VERSION, "questions": questions}, indent=2), encoding="utf-8")
+             "question_bank_version": QUESTION_BANK_VERSION, "questions": questions,
+             "automatic_advance": {"silence_seconds": endpoint.pause_seconds,
+                                   "threshold_dbfs": endpoint.threshold_dbfs}
+             if microphone is not None else None}, indent=2), encoding="utf-8")
         annotations = [
             {"response_id": f"{session_id}:{row['id']}", "intent": None, "accuracy": None,
              "transcript": None, "truthful_answer": None, "usable": None,
@@ -255,8 +304,30 @@ def play_session(directory, seed, questions, commands, settings) -> None:
             window.after(CONFIG["baseline_seconds"] * 1000, end)
         tone("start", baseline)
 
-    def advance(event):
+    def finish_response(key=None):
         nonlocal phase, question_index
+        phase = "waiting"
+        question_id = questions[question_index]["id"]
+        if key is None:
+            log("advance_silence", question_id=question_id)
+        else:
+            log("advance_key", key=key, question_id=question_id)
+        question_index += 1
+        if question_index == len(questions):
+            def complete():
+                log("session_complete")
+                label.config(text="Session complete")
+            tone("end", complete)
+        else:
+            log("recovery_start")
+            label.config(text="Wait")
+            def recover():
+                log("recovery_end")
+                ask()
+            window.after(CONFIG["recovery_seconds"] * 1000, recover)
+
+    def advance(event):
+        nonlocal phase
         if event.keysym in held:
             return
         held.add(event.keysym)
@@ -264,26 +335,19 @@ def play_session(directory, seed, questions, commands, settings) -> None:
             phase = "waiting"
             begin()
         elif phase == "response" and time.monotonic() >= accepting_at:
-            phase = "waiting"
-            log("advance_key", key=event.keysym, question_id=questions[question_index]["id"])
-            question_index += 1
-            if question_index == len(questions):
-                def complete():
-                    log("session_complete")
-                    label.config(text="Session complete")
-                tone("end", complete)
-            else:
-                log("recovery_start")
-                label.config(text="Wait")
-                def recover():
-                    log("recovery_end")
-                    ask()
-                window.after(CONFIG["recovery_seconds"] * 1000, recover)
+            finish_response(event.keysym)
 
     for key in ("space", "Return"):
         window.bind(f"<KeyPress-{key}>", advance)
         window.bind(f"<KeyRelease-{key}>", lambda event: held.discard(event.keysym))
-    window.mainloop()
+    start_microphone()
+    if microphone is not None:
+        window.after(50, poll_microphone)
+    try:
+        window.mainloop()
+    finally:
+        if microphone is not None:
+            microphone.close()
 
 
 def main() -> None:
@@ -297,7 +361,17 @@ def main() -> None:
     parser.add_argument("--model-dir", type=Path, default=Path("data/models/kokoro"))
     parser.add_argument("--rehearsal", action="store_true",
                         help="Use only three questions in a disposable session directory.")
+    parser.add_argument("--manual-advance", action="store_true", help="Use keys only; do not open the mic.")
+    parser.add_argument("--silence-seconds", type=float, default=3.0)
+    parser.add_argument("--voice-threshold-dbfs", type=float, default=-38.0)
     args = parser.parse_args()
+    if not isfinite(args.silence_seconds) or args.silence_seconds < 1:
+        parser.error("--silence-seconds must be finite and at least 1.")
+    if not -100 <= args.voice_threshold_dbfs <= 0:
+        parser.error("--voice-threshold-dbfs must be between -100 and 0.")
+    endpoint = None if args.manual_advance else EndOfAnswer(
+        args.silence_seconds, args.voice_threshold_dbfs
+    )
     voice = args.voice or ("Samantha" if args.macos_voice else DEFAULT_VOICE)
     try:
         if args.preview_voice:
@@ -312,7 +386,7 @@ def main() -> None:
             if args.root is None or args.session is None or args.seed is None:
                 parser.error("Specify a session root, session number, and --seed.")
             run(args.root, args.session, args.seed, voice, rehearsal=args.rehearsal,
-                model_directory=None if args.macos_voice else args.model_dir)
+                model_directory=None if args.macos_voice else args.model_dir, endpoint=endpoint)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
