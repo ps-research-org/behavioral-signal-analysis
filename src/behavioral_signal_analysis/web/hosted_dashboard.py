@@ -12,12 +12,11 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .algorithms.behavioral_deviation import CONFIG
+from ..algorithms.behavioral_deviation import CONFIG
 from .web_assets import FRONTEND_ASSETS, serve_frontend
 from .session_review import fixture_directory, post_review, route_review
-from .signal_dashboard import (
-    DATA_ROOT, PROCESSED_SUBJECTS_DIR, _DashboardHandler, load_dashboard_data,
-)
+from ..analysis.dashboard_data import DATA_ROOT, PROCESSED_SUBJECTS_DIR, load_dashboard_data
+from .signal_dashboard import _DashboardHandler
 
 
 def catalog() -> dict[str, Path]:

@@ -104,7 +104,7 @@ def extract_video_landmarks(
         / "videos"
         / video_id
     )
-    from behavioral_signal_analysis.run_retention import new_run_id
+    from behavioral_signal_analysis.analysis.run_retention import new_run_id
     run_id = new_run_id(video_output_dir / 'face_landmarks')
     destination_dir = video_output_dir / "face_landmarks" / run_id
     destination_dir.mkdir(parents=True, exist_ok=True)
@@ -224,7 +224,7 @@ def extract_video_landmarks(
     if progress_callback:
         progress_callback(frames_processed, expected_frames)
 
-    from behavioral_signal_analysis.run_retention import prune_previous_runs
+    from behavioral_signal_analysis.analysis.run_retention import prune_previous_runs
     prune_previous_runs(destination_dir)
 
     coverage_by_second = [

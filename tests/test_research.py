@@ -2,9 +2,9 @@ from collections import Counter
 
 import pytest
 
-from behavioral_signal_analysis.question_runner import question_sets
+from behavioral_signal_analysis.experiments.question_runner import question_sets
 from behavioral_signal_analysis.research import CONFIG, calibrate, evaluate, predict
-from behavioral_signal_analysis.research_sync import Synchronization
+from behavioral_signal_analysis.experiments.research_sync import Synchronization
 
 
 def test_calibration_floor_threshold_and_missing_features():

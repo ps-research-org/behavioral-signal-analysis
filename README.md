@@ -36,7 +36,7 @@ Railway detects the root `Dockerfile` and `railway.json` when the repository's `
 In the Railway service:
 
 1. Set `BSA_DASHBOARD_PASSWORD` to a strong password in **Variables**. Optionally set `BSA_DASHBOARD_USERNAME` (default: `research`). The browser will request these credentials before serving the catalog, video, or analysis data.
-2. Ensure the service source is the repository root; clear any old custom start command so Railway uses the Dockerfile's command (`python -m behavioral_signal_analysis.hosted_dashboard`). Generate an HTTPS domain under **Settings → Networking**.
+2. Ensure the service source is the repository root; clear any old custom start command so Railway uses the Dockerfile's command (`python -m behavioral_signal_analysis.web.hosted_dashboard`). Generate an HTTPS domain under **Settings → Networking**.
 3. Attach a persistent volume at `/data` (the image's default `BSA_DATA_DIR`). The application also supports overriding `BSA_DATA_DIR` with another mount path.
 4. Upload the desired source videos and the corresponding processed files to that volume using Railway's volume file tools. Preserve the existing relative paths, such as `source_videos/<subject>/<video>.mp4` and `processed/subjects/<subject_slug>/videos/<video_id>/...`. Raw media, model weights, and generated data are excluded from GitHub and the Docker build. Upload only data you have permission to store on the hosted service.
 
@@ -50,7 +50,7 @@ To review previously generated results without running the pipeline again, start
 
 ```bash
 (cd frontend && npm ci && npm run build)
-uv run python -m behavioral_signal_analysis.signal_dashboard
+uv run python -m behavioral_signal_analysis.web.signal_dashboard
 ```
 
 The local dashboard opens the latest analysis. Total detections and counts by type update as playback advances or the user seeks. Detections appear in a newest-first event stream. Clicking an event plays the preceding utterance. The dashboard runs on `127.0.0.1` and does not upload video or analysis data.
@@ -59,7 +59,7 @@ The local dashboard opens the latest analysis. Total detections and counts by ty
 
 ```bash
 uv sync --group dev --group vision --group audio
-uv run --group audio --group vision python -m behavioral_signal_analysis.audio_transcription
+uv run --group audio --group vision python -m behavioral_signal_analysis.analysis.audio_transcription
 ```
 
 The first transcription downloads the Faster Whisper model (`small.en` by default). It processes the latest analyzed local video on CPU, storing `transcript.parquet`, `words.parquet`, and `manifest.json` under the video's `audio/<run_id>/` folder. The dashboard reads the latest matching transcript and displays subtitles and the five seconds of speech before each candidate event. Transcript text and word timings should be checked against playback.
@@ -80,7 +80,7 @@ New landmark runs use `face_landmarks/<run_id>/landmarks.parquet`. Existing land
 
 ### Acoustic, body and combined analysis
 
-Install the acoustic libraries with `uv sync --group vision --group audio --group acoustic`. Run the modules individually with `uv run --group vision --group audio --group acoustic python -m behavioral_signal_analysis.<module> --analysis <path-to-frame_signals.parquet>`:
+Install the acoustic libraries with `uv sync --group vision --group audio --group acoustic`. Run the modules individually with `uv run --group vision --group audio --group acoustic python -m behavioral_signal_analysis.analysis.<module> --analysis <path-to-frame_signals.parquet>`:
 
 - `acoustic_analysis`: openSMILE eGeMAPS low-level descriptors (pitch, jitter, shimmer, formants, spectral measures), Parselmouth pitch, Librosa MFCCs, RMS level, spectral entropy, and transcript timing/fillers. Reports one-second windows and clip medians; anonymous speaker baselines are included if diarized words are available. Pitch is missing when unvoiced; the audio level is recording-relative.
 - `body_pose_analysis`: MediaPipe Pose Landmarker Lite; save the model from the [official documentation](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) as `data/models/pose_landmarker_lite.task`. Stores visible body landmarks, shoulder/torso orientation proxies and wrist movement measures at approximately 10 samples per second.
@@ -92,11 +92,11 @@ Every detection and measurement card includes an information button. Torso lean 
 
 ### Optional neural speech representations
 
-Install with `uv sync --group vision --group audio --group acoustic --group neural`, then run `uv run --group neural --group audio --group vision python -m behavioral_signal_analysis.speech_embeddings --model wav2vec2 --analysis <path-to-frame_signals.parquet>` (or `--model hubert`). The [Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) and [HuBERT](https://huggingface.co/docs/transformers/model_doc/hubert) base models produce pooled raw speech vectors for two-second windows, without a classifier. They are not interpreted by the dashboard.
+Install with `uv sync --group vision --group audio --group acoustic --group neural`, then run `uv run --group neural --group audio --group vision python -m behavioral_signal_analysis.analysis.speech_embeddings --model wav2vec2 --analysis <path-to-frame_signals.parquet>` (or `--model hubert`). The [Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) and [HuBERT](https://huggingface.co/docs/transformers/model_doc/hubert) base models produce pooled raw speech vectors for two-second windows, without a classifier. They are not interpreted by the dashboard.
 
 Acoustic and body measurements are descriptive signals. Their variation can reflect recording conditions, speech content, posture and other factors; they are not validated deception or mental-state labels.
 
-The optional `behavioral_signal_analysis.openface_analysis` module provides a separate path for [OpenFace 3.0](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0) action-unit measurements. Install the upstream `openface-test` package and obtain the official `Alignment_RetinaFace.pth` and `MTL_backbone.pth` weights in a compatible environment, then run the module with `--weights /path/to/weights`. It saves raw output vectors and frame timestamps to `openface/<run_id>/action_units.parquet`; the manifest records weights hashes. This experimental adapter requires validation against the upstream package before use. Compare model outputs with manually annotated observable movements before assigning named action units or reporting accuracy.
+The optional `behavioral_signal_analysis.analysis.openface_analysis` module provides a separate path for [OpenFace 3.0](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0) action-unit measurements. Install the upstream `openface-test` package and obtain the official `Alignment_RetinaFace.pth` and `MTL_backbone.pth` weights in a compatible environment, then run the module with `--weights /path/to/weights`. It saves raw output vectors and frame timestamps to `openface/<run_id>/action_units.parquet`; the manifest records weights hashes. This experimental adapter requires validation against the upstream package before use. Compare model outputs with manually annotated observable movements before assigning named action units or reporting accuracy.
 
 Reusable analysis helpers live in `src/notebooks/helper_functions/`. The landmark extraction helper writes local Parquet output only. The analysis script does not use the SQLite registry, upload video data, or write to Databricks.
 
@@ -130,7 +130,7 @@ uv sync --locked
 (cd frontend && npm ci && npm run build)
 BSA_DATA_DIR="$HOME/dev/behavioral-signal-analysis/data" \
   BSA_LISTEN_HOST=127.0.0.1 PORT=8090 BSA_DASHBOARD_PASSWORD=local-preview \
-  uv run --no-sync python -m behavioral_signal_analysis.hosted_dashboard
+  uv run --no-sync python -m behavioral_signal_analysis.web.hosted_dashboard
 ```
 
 Open http://127.0.0.1:8090/ and sign in as `research` with `local-preview`.
@@ -138,19 +138,46 @@ Run `uv run --no-sync pytest` from the same checkout. Rebuild with
 `(cd frontend && npm run build)` after editing frontend files, then refresh.
 The Dockerfile builds the same React frontend and serves it through Python.
 
-The research pilot is in draft. For a technical rehearsal, use a disposable
-directory and check that the external recorder captures both tones and the
-spoken questions. The macOS runner uses Tkinter, `say`, and `afplay`.
-Use the same seed and voice for all three sessions so that the question sets
-stay reproducible and nonrecurring questions stay distinct across sessions.
+## Record an interview and enter truthful answers
+
+The standalone runner uses macOS `say`, `afplay`, and Tkinter. Start an
+external recorder first. Make sure it captures your voice, the synthesized
+questions, and the start and end tones. Do a three-question rehearsal in a
+separate temporary directory before recording study sessions.
 
 ```bash
-uv run --no-sync python -m behavioral_signal_analysis.question_runner \
-  /tmp/bsa-interview-rehearsal 1 --seed 12345
+rehearsal=$(mktemp -d)
+uv run --no-sync python -m behavioral_signal_analysis.experiments.question_runner \
+  "$rehearsal" 1 --seed 12345 --rehearsal
+uv run --no-sync python -m behavioral_signal_analysis.experiments.answer_review \
+  "$rehearsal" 1
 ```
 
-Keep the condition mapping, media, and annotations private. Wait for the
-protocol lock before beginning experimental recordings.
+Press Space or Enter to begin. After the neutral baseline, listen to the
+spoken question, answer aloud, then press Space or Enter to advance. Wait for
+the end tone before stopping the recording. The runner saves question order
+and event timestamps. It leaves recording to your external recorder.
+
+For a full 35-question session, use the pilot data root and omit `--rehearsal`.
+Use a different seed from the rehearsal, then reuse that full-session seed
+and voice for all three numbered sessions. Randomize the order of conditions
+privately before recording and use a neutral filename such as `recording.mov`.
+The experiment protocol is still a draft. Treat recordings made before the
+protocol is finalized as practice data.
+
+```bash
+pilot=data/experiments/deception_pilot_001
+uv run --no-sync python -m behavioral_signal_analysis.experiments.question_runner \
+  "$pilot" 1 --seed 84729
+uv run --no-sync python -m behavioral_signal_analysis.experiments.answer_review "$pilot" 1
+```
+
+Place the video in `sessions/session_001/media/` under the pilot root. Repeat
+with session numbers 2 and 3. In the answer editor, enter what is actually
+true for each prompt, even if your recorded response was intentionally false.
+Each entry saves immediately to that session's `annotations/response_labels.json`.
+Press Enter to keep or skip an answer, or rerun the editor to correct it.
+Truthful answers are stored separately from the response transcript and intent.
 
 ### Synthetic session review
 

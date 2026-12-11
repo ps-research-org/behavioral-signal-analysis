@@ -319,7 +319,7 @@ def explore_blendshape_events(
     )
     destination = (Path(output_dir).expanduser() if output_dir is not None else
                    next(p.parent for p in source_path.parents if p.name == 'face_landmarks') / 'expression_signals')
-    from behavioral_signal_analysis.run_retention import new_run_id
+    from behavioral_signal_analysis.analysis.run_retention import new_run_id
     expression_run_id = new_run_id(destination)
     from .head_motion import measure_head_motion
     head_rows, head_events = measure_head_motion(source_path, fps)
@@ -439,7 +439,7 @@ def explore_blendshape_events(
     pq.write_table(pa.Table.from_pylist(event_rows, schema=event_schema), event_output, compression="zstd")
     if head_rows:
         pq.write_table(pa.Table.from_pylist(head_rows), run_dir / 'head_motion.parquet', compression='zstd')
-    from behavioral_signal_analysis.run_retention import prune_previous_runs
+    from behavioral_signal_analysis.analysis.run_retention import prune_previous_runs
     prune_previous_runs(run_dir)
 
     return {

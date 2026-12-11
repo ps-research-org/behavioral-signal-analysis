@@ -141,13 +141,13 @@ def analyze_video(video: Path, *, facial_only: bool, skip_neural: bool,
     if not facial_only:
         pose_model = load_model('pose_landmarker_lite.task', POSE_MODEL_URL)
         audio_options = ['--diarization-model', diarization_model] if diarization_model else []
-        run_module('audio_transcription', analysis, audio_options)
-        run_module('acoustic_analysis', analysis)
-        run_module('body_pose_analysis', analysis, ['--model', str(pose_model)])
+        run_module('analysis.audio_transcription', analysis, audio_options)
+        run_module('analysis.acoustic_analysis', analysis)
+        run_module('analysis.body_pose_analysis', analysis, ['--model', str(pose_model)])
         if not skip_neural:
             for model in ('wav2vec2', 'hubert'):
-                run_module('speech_embeddings', analysis, ['--model', model])
-    run_module('multimodal_timeline', analysis)
+                run_module('analysis.speech_embeddings', analysis, ['--model', model])
+    run_module('analysis.multimodal_timeline', analysis)
     return analysis
 
 
@@ -185,7 +185,7 @@ def main() -> None:
                                  plots=args.plots, diarization_model=args.diarization_model)
         print(f'Review output: {analysis}', flush=True)
     if args.review:
-        run_module('signal_dashboard', analysis, ['--port', str(args.port)])
+        run_module('web.signal_dashboard', analysis, ['--port', str(args.port)])
 
 
 if __name__ == '__main__':

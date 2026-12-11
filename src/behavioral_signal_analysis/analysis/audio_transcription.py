@@ -8,7 +8,7 @@ import json
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .signal_dashboard import PROCESSED_SUBJECTS_DIR, load_dashboard_data, _sha256_file
+from .dashboard_data import PROCESSED_SUBJECTS_DIR, load_dashboard_data, _sha256_file
 
 
 def main() -> None:

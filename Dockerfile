@@ -17,4 +17,4 @@ COPY pyproject.toml uv.lock README.md .python-version ./
 COPY src/behavioral_signal_analysis/ src/behavioral_signal_analysis/
 COPY --from=frontend /app/src/behavioral_signal_analysis/review_assets/ src/behavioral_signal_analysis/review_assets/
 RUN uv sync --locked --no-default-groups
-CMD ["python", "-m", "behavioral_signal_analysis.hosted_dashboard"]
+CMD ["python", "-m", "behavioral_signal_analysis.web.hosted_dashboard"]

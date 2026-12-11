@@ -1,6 +1,6 @@
 import pytest
 
-from behavioral_signal_analysis.session_review import save_correction, session_data
+from behavioral_signal_analysis.web.session_review import save_correction, session_data
 
 
 def test_synthetic_review_saves_correction_for_one_response(tmp_path):

@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .algorithms.behavioral_deviation import CONFIG
+from ..algorithms.behavioral_deviation import CONFIG
 
 CATEGORIES = {
     "facts": ("bag", "desk", "kitchen", "coat", "phone", "shoes", "bicycle", "bookshelf"),
@@ -69,13 +69,15 @@ def question_sets(seed: int) -> list[list[dict]]:
     return sessions
 
 
-def run(root: Path, session_number: int, seed: int, voice: str) -> None:
+def run(root: Path, session_number: int, seed: int, voice: str, *, rehearsal: bool = False) -> None:
     import tkinter as tk
 
     session_id = f"session_{session_number:03d}"
     directory = root / "sessions" / session_id
     protocol = directory / "protocol"
     questions = question_sets(seed)[session_number - 1]
+    if rehearsal:
+        questions = questions[:3]
     window = tk.Tk()
     window.title("Interview session")
     label = tk.Label(window, text="Press Space or Enter to begin", padx=64, pady=48)
@@ -193,8 +195,10 @@ def main() -> None:
     parser.add_argument("session", type=int, choices=range(1, CONFIG["sessions"] + 1))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--voice", default="Samantha")
+    parser.add_argument("--rehearsal", action="store_true",
+                        help="Use only three questions in a disposable session directory.")
     args = parser.parse_args()
-    run(args.root, args.session, args.seed, args.voice)
+    run(args.root, args.session, args.seed, args.voice, rehearsal=args.rehearsal)
 
 
 if __name__ == "__main__":

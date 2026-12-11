@@ -8,7 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .run_retention import new_run_id, prune_previous_runs
-from .signal_dashboard import PROCESSED_SUBJECTS_DIR, load_dashboard_data, _sha256_file
+from .dashboard_data import PROCESSED_SUBJECTS_DIR, load_dashboard_data, _sha256_file
 
 MODELS={'wav2vec2':'facebook/wav2vec2-base','hubert':'facebook/hubert-base-ls960'}
 

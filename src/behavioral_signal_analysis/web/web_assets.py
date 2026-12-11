@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-DIST = Path(__file__).with_name("review_assets")
+DIST = Path(__file__).resolve().parents[1] / "review_assets"
 FRONTEND_ASSETS = {"/assets/app.js": "app.js", "/assets/app.css": "app.css"}
 MEDIA_TYPES = {"index.html": "text/html", "app.js": "text/javascript", "app.css": "text/css"}
 

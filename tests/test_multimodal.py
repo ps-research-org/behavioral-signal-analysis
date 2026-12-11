@@ -1,8 +1,8 @@
 from datetime import datetime
 
-from behavioral_signal_analysis import run_retention
-from behavioral_signal_analysis.acoustic_analysis import speech_metrics
-from behavioral_signal_analysis.multimodal_timeline import make_timeline
+from behavioral_signal_analysis.analysis import run_retention
+from behavioral_signal_analysis.analysis.acoustic_analysis import speech_metrics
+from behavioral_signal_analysis.analysis.multimodal_timeline import make_timeline
 
 
 def test_run_retention_recognizes_legacy_and_readable_names(tmp_path, monkeypatch):
