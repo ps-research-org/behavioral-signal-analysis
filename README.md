@@ -227,3 +227,19 @@ Research recordings and outputs belong under
 The general video catalog uses `data/source_videos/` and
 `data/processed/subjects/`. Algorithm modules and configuration live in
 `src/behavioral_signal_analysis/algorithms/`.
+
+### Prepare recorded pilot responses
+
+With the cached faster-whisper `small.en` model installed locally, run:
+
+```bash
+pilot=data/experiments/deception_pilot_001
+.venv/bin/python -m behavioral_signal_analysis.experiments.recorded_speech "$pilot"
+.venv/bin/python -m behavioral_signal_analysis.experiments.align_responses "$pilot"
+```
+
+Each session gets word timestamps and draft response windows under `analysis/`.
+The alignment uses recognized spoken questions as clock anchors and rejects
+inconsistent matches. Review the proposed windows and transcripts against
+the recordings before extracting features. A window without recognized words
+needs manual review. Annotation and prediction files are kept separate.
