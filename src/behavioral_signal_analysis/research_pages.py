@@ -1,6 +1,6 @@
 """Read-only experiment pages. Private session data is outside these routes."""
 
-from .research import CONFIG
+from .algorithms.behavioral_deviation import CONFIG
 
 OVERVIEW = """
 <section><h2>Overview</h2><p>Explore how facial activity, body movement, and speech

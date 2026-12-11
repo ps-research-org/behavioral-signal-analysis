@@ -23,6 +23,11 @@ data/*
 !data/source_videos/
 data/source_videos/*
 !data/source_videos/.gitkeep
+!data/experiments/
+data/experiments/*
+!data/experiments/deception_pilot_001/
+data/experiments/deception_pilot_001/*
+!data/experiments/deception_pilot_001/README.md
 *.db
 *.sqlite
 *.sqlite3
@@ -32,11 +37,7 @@ data/source_videos/*
 
 # Experiment recordings, transcripts, labels, features, and results stay local.
 src/videos/experiments/*/*
-!src/videos/experiments/*/README.md
-!src/videos/experiments/*/PREREGISTRATION.md
 
 # Generated React assets
 frontend/node_modules/
 src/behavioral_signal_analysis/review_assets/
-
-!src/videos/experiments/*/ALGORITHM.md

@@ -66,7 +66,7 @@ measurement and should only be supplied when the measurement supports it.
 
 ## Run locally
 
-Use a private, ignored location such as `data/pilot`. Create separate JSON
+Use a private, ignored location under `data/experiments/deception_pilot_001/`. Create separate JSON
 arrays for calibration and inference with the following row shape. This short
 example shows the shape only and does not contain enough features to score.
 
@@ -83,11 +83,11 @@ example shows the shape only and does not contain enough features to score.
 Accepted categories are `facts`, `preferences`, `memories`, `engagement`,
 and `cognitive_load`. IDs must be unique across the two inputs. Calibration
 contains only eligible truthful personal responses selected in advance. Keep
-session conditions, transcripts, and labels out of both scoring inputs.
+session conditions, transcripts, and labels out of both scoring inputs. Create the `analysis`, `private`, and `results` directories as needed.
 
 ```bash
-uv run python -m behavioral_signal_analysis.pilot_scoring score \
-  data/pilot/calibration.json data/pilot/features.json data/pilot/predictions.json
+uv run python -m behavioral_signal_analysis.algorithms.pilot_scoring score \
+  data/experiments/deception_pilot_001/analysis/calibration.json data/experiments/deception_pilot_001/analysis/features.json data/experiments/deception_pilot_001/analysis/predictions.json
 ```
 
 After predictions have been saved, provide an assignment object keyed by each
@@ -104,8 +104,8 @@ Use `excluded` for omitted responses, with no intent required.
 ```
 
 ```bash
-uv run python -m behavioral_signal_analysis.pilot_scoring evaluate \
-  data/pilot/predictions.json data/pilot/assignments.json data/pilot/report.json
+uv run python -m behavioral_signal_analysis.algorithms.pilot_scoring evaluate \
+  data/experiments/deception_pilot_001/analysis/predictions.json data/experiments/deception_pilot_001/private/assignments.json data/experiments/deception_pilot_001/results/report.json
 ```
 
 Both commands require a new output filename. The prediction artifact records

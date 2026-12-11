@@ -1,6 +1,6 @@
 import pytest
 
-from behavioral_signal_analysis.pilot_scoring import evaluation_report, score_batch
+from behavioral_signal_analysis.algorithms.pilot_scoring import evaluation_report, score_batch
 from behavioral_signal_analysis.research import CONFIG
 
 

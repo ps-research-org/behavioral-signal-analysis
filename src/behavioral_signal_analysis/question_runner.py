@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .research import CONFIG
+from .algorithms.behavioral_deviation import CONFIG
 
 CATEGORIES = {
     "facts": ("bag", "desk", "kitchen", "coat", "phone", "shoes", "bicycle", "bookshelf"),

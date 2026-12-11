@@ -166,5 +166,11 @@ session review from the pilot page. Corrections persist in the fixture
 directory's SQLite database. The preview endpoints are enabled only when
 `BSA_SYNTHETIC_REVIEW_DIR` is set.
 
-See [the pilot scoring algorithm](src/videos/experiments/deception_pilot_001/ALGORITHM.md)
+See [the pilot scoring algorithm](docs/experiments/deception_pilot_001/ALGORITHM.md)
 for calibration, label-free inference, and evaluation commands.
+
+Research recordings and outputs belong under
+[`data/experiments/deception_pilot_001/`](data/experiments/deception_pilot_001/README.md).
+The general video catalog uses `data/source_videos/` and
+`data/processed/subjects/`. Algorithm modules and configuration live in
+`src/behavioral_signal_analysis/algorithms/`.
