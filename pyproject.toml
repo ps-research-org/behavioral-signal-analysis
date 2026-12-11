@@ -37,6 +37,9 @@ neural = [
     "torch>=2.6",
     "transformers>=4.50,<6",
 ]
+narration = [
+    "kokoro-onnx>=0.6.1",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/behavioral_signal_analysis"]

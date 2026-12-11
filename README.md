@@ -140,7 +140,23 @@ The Dockerfile builds the same React frontend and serves it through Python.
 
 ## Record an interview and enter truthful answers
 
-The standalone runner uses macOS `say`, `afplay`, and Tkinter. Start an
+The standalone runner uses local Kokoro narration, macOS `afplay`, and
+Tkinter. Install the optional narration dependency and download the [Kokoro
+v1.0 model and voices](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)
+into `data/models/kokoro/` as `kokoro-v1.0.onnx` and `voices-v1.0.bin`.
+
+```bash
+uv sync --group narration
+.venv/bin/python -m behavioral_signal_analysis.experiments.question_runner --preview-voice
+```
+
+The default is `af_heart`. Try `--voice af_sarah` with the preview command
+for another option. The runner renders the question audio before the session
+starts, then records the narration settings in the session protocol. Use the
+same voice and engine across comparable sessions. To use an installed macOS
+voice, add `--macos-voice` and optionally `--voice Samantha`.
+
+Start an
 external recorder first. Make sure it captures your voice, the synthesized
 questions, and the start and end tones. Do a three-question rehearsal in a
 separate temporary directory before recording study sessions.

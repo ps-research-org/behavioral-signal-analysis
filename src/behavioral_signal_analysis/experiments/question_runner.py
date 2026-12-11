@@ -6,8 +6,10 @@ import random
 import subprocess
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..algorithms.behavioral_deviation import CONFIG
+from .narration import DEFAULT_SPEED, DEFAULT_VOICE, PREVIEW_TEXT, Narrator
 
 CATEGORIES = {
     "facts": ("bag", "desk", "kitchen", "coat", "phone", "shoes", "bicycle", "bookshelf"),
@@ -69,15 +71,39 @@ def question_sets(seed: int) -> list[list[dict]]:
     return sessions
 
 
-def run(root: Path, session_number: int, seed: int, voice: str, *, rehearsal: bool = False) -> None:
-    import tkinter as tk
-
+def run(root: Path, session_number: int, seed: int, voice: str, *,
+        rehearsal: bool = False, model_directory: Path | None = None) -> None:
     session_id = f"session_{session_number:03d}"
     directory = root / "sessions" / session_id
-    protocol = directory / "protocol"
+    if (directory / "protocol").exists():
+        raise ValueError(f"{session_id} already has a protocol. Use another session or rehearsal folder.")
     questions = question_sets(seed)[session_number - 1]
     if rehearsal:
         questions = questions[:3]
+    settings = {"engine": "macos_say", "voice": voice}
+    if model_directory is None:
+        commands = [["say", "-v", voice, question["text"]] for question in questions]
+        play_session(directory, seed, questions, commands, settings)
+        return
+
+    settings = {"engine": "kokoro-v1.0", "voice": voice, "speed": DEFAULT_SPEED,
+                "language": "en-us"}
+    narrator = Narrator(model_directory, voice)
+    with TemporaryDirectory(prefix="bsa-interview-audio-") as temporary:
+        commands = []
+        print(f"Preparing audio for {len(questions)} questions…", flush=True)
+        for question in questions:
+            clip = Path(temporary) / (question["id"] + ".wav")
+            narrator.render(question["text"], clip)
+            commands.append(["afplay", str(clip)])
+        play_session(directory, seed, questions, commands, settings)
+
+
+def play_session(directory, seed, questions, commands, settings) -> None:
+    import tkinter as tk
+
+    session_id = directory.name
+    protocol = directory / "protocol"
     window = tk.Tk()
     window.title("Interview session")
     label = tk.Label(window, text="Press Space or Enter to begin", padx=64, pady=48)
@@ -126,7 +152,7 @@ def run(root: Path, session_number: int, seed: int, voice: str, *, rehearsal: bo
             phase = "response"
             accepting_at = time.monotonic() + 0.4
             label.config(text="Respond, then press Space or Enter")
-        audio(["say", "-v", voice, question["text"]], respond)
+        audio(commands[question_index], respond)
 
     def begin():
         nonlocal start
@@ -139,7 +165,7 @@ def run(root: Path, session_number: int, seed: int, voice: str, *, rehearsal: bo
         for folder in ("media", "annotations", "analysis"):
             (directory / folder).mkdir(exist_ok=True)
         (protocol / "questions.json").write_text(json.dumps(
-            {"seed": seed, "voice": voice, "questions": questions}, indent=2), encoding="utf-8")
+            {"seed": seed, "voice": settings["voice"], "narration": settings, "questions": questions}, indent=2), encoding="utf-8")
         annotations = [
             {"response_id": f"{session_id}:{row['id']}", "intent": None, "accuracy": None,
              "transcript": None, "truthful_answer": None, "usable": None,
@@ -191,14 +217,33 @@ def run(root: Path, session_number: int, seed: int, voice: str, *, rehearsal: bo
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
-    parser.add_argument("session", type=int, choices=range(1, CONFIG["sessions"] + 1))
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--voice", default="Samantha")
+    parser.add_argument("root", type=Path, nargs="?")
+    parser.add_argument("session", type=int, nargs="?", choices=range(1, CONFIG["sessions"] + 1))
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--voice", help="Kokoro voice ID, or an installed voice with --macos-voice.")
+    parser.add_argument("--macos-voice", action="store_true", help="Use macOS speech synthesis.")
+    parser.add_argument("--preview-voice", action="store_true", help="Play a sample without opening a session.")
+    parser.add_argument("--model-dir", type=Path, default=Path("data/models/kokoro"))
     parser.add_argument("--rehearsal", action="store_true",
                         help="Use only three questions in a disposable session directory.")
     args = parser.parse_args()
-    run(args.root, args.session, args.seed, args.voice, rehearsal=args.rehearsal)
+    voice = args.voice or ("Samantha" if args.macos_voice else DEFAULT_VOICE)
+    try:
+        if args.preview_voice:
+            if args.macos_voice:
+                subprocess.run(["say", "-v", voice, PREVIEW_TEXT], check=True)
+            else:
+                with TemporaryDirectory(prefix="bsa-voice-preview-") as temporary:
+                    clip = Path(temporary) / "preview.wav"
+                    Narrator(args.model_dir, voice).render(PREVIEW_TEXT, clip)
+                    subprocess.run(["afplay", str(clip)], check=True)
+        else:
+            if args.root is None or args.session is None or args.seed is None:
+                parser.error("Specify a session root, session number, and --seed.")
+            run(args.root, args.session, args.seed, voice, rehearsal=args.rehearsal,
+                model_directory=None if args.macos_voice else args.model_dir)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
