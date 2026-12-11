@@ -165,3 +165,6 @@ Start the local dashboard with the settings above, then open the synthetic
 session review from the pilot page. Corrections persist in the fixture
 directory's SQLite database. The preview endpoints are enabled only when
 `BSA_SYNTHETIC_REVIEW_DIR` is set.
+
+See [the pilot scoring algorithm](src/videos/experiments/deception_pilot_001/ALGORITHM.md)
+for calibration, label-free inference, and evaluation commands.

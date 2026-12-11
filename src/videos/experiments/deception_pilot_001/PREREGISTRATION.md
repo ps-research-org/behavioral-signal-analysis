@@ -36,7 +36,9 @@ Report missingness and coverage.
 
 Evaluate primarily on the mixed session and separately report sensitivity for
 the deceptive session. Evaluate cognitive load separately. Compare with chance,
-a majority-class baseline, and a latency-only rule to be specified before lock.
+a majority-class baseline, and a latency-only rule flagging signed latency
+at or above 1.5 baseline standard deviations. See [the algorithm](ALGORITHM.md)
+for measurement units, missing-data rules, and the reproducible scoring workflow.
 Report the limits of inference from repeated observations from one participant and
 one recording per condition. Document algorithm version and technical exclusion
 criteria before recording.

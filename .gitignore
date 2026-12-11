@@ -38,3 +38,5 @@ src/videos/experiments/*/*
 # Generated React assets
 frontend/node_modules/
 src/behavioral_signal_analysis/review_assets/
+
+!src/videos/experiments/*/ALGORITHM.md
