@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .research_pages import EXPERIMENT_LIST, EXPERIMENT_PATH, OVERVIEW, PILOT
 from .signal_dashboard import (
     DATA_ROOT, PAGE, PROCESSED_SUBJECTS_DIR, _DashboardHandler, load_dashboard_data,
 )
@@ -45,7 +46,7 @@ def catalog_page(entries: dict[str, Path]) -> str:
     content=''.join(f'<section><h2>{escape(subject.replace("-"," ").title())}</h2><ul>{"".join(sorted(links))}</ul></section>' for subject,links in sorted(groups.items()))
     if not content:
         content='<section><h2>No research videos available yet</h2><p>The service is running. Mount a persistent data volume, then add the source videos and their processed analysis folders. Refresh this page when the data is ready.</p></section>'
-    return simple_page(content)
+    return simple_page('<h2>Video Analysis</h2>' + content)
 
 
 def simple_page(content: str) -> str:
@@ -56,7 +57,9 @@ def simple_page(content: str) -> str:
             'h1{font-size:26px}section{background:#191d25;border:1px solid #2b303a;border-radius:12px;'
             'padding:18px 22px;margin:16px 0}h2{font-size:18px;margin-top:0}a{color:#87d7ca}'
             'li{margin:12px 0}</style><main><h1>Behavioral Signal Review</h1>'
-            '<p>Research video library</p>'+content+'</main></html>')
+            '<nav aria-label="Main navigation"><a href="/">Overview</a> · '
+            '<a href="/videos">Video Analysis</a> · '
+            '<a href="/experiments">Research Experiments</a></nav>'+content+'</main></html>')
 
 
 @lru_cache(maxsize=3)
@@ -105,8 +108,13 @@ class HostedHandler(_DashboardHandler):
         if not self._authorize(head=head): return
         if route=='/favicon.ico':
             self._reply(204,b'','image/x-icon',head=head); return
+        research_pages = {'/': OVERVIEW, '/experiments': EXPERIMENT_LIST, EXPERIMENT_PATH: PILOT}
+        if route in research_pages:
+            page = simple_page(research_pages[route])
+            self._reply(200, page.encode(), 'text/html; charset=utf-8', head=head)
+            return
         entries=catalog()
-        if route=='/':
+        if route=='/videos':
             self._reply(200,catalog_page(entries).encode(),'text/html; charset=utf-8',head=head); return
         key=parse_qs(parsed.query).get('analysis',[''])[0]
         path=entries.get(key)
@@ -114,7 +122,7 @@ class HostedHandler(_DashboardHandler):
             self._reply(404,b'Analysis not found','text/plain; charset=utf-8',head=head); return
         if route=='/review':
             page=PAGE.replace('src="/video"',f'src="/video?analysis={key}"').replace("fetch('/api/data')",f"fetch('/api/data?analysis={key}')")
-            page=page.replace('<h1>Behavioral Signal Review</h1>','<h1>Behavioral Signal Review</h1><a href="/" style="color:var(--accent)">← Video library</a>')
+            page=page.replace('<h1>Behavioral Signal Review</h1>','<h1>Behavioral Signal Review</h1><a href="/videos" style="color:var(--accent)">← Video library</a>')
             self._reply(200,page.encode(),'text/html; charset=utf-8',head=head); return
         try:
             payload,self.video_path=load_review(path,path.stat().st_mtime_ns)

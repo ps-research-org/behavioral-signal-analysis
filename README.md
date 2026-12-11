@@ -117,3 +117,33 @@ data/processed/subjects/         Subject- and video-scoped analysis outputs; ign
 tests/                           Foundation tests
 databricks.yml                   Databricks Asset Bundle targets
 ```
+
+## Research branch local preview
+
+Run the dashboard from the root of the research worktree. Point
+`BSA_DATA_DIR` at your existing local data to review previously processed
+videos. This preview uses a local password and listens on loopback.
+
+```bash
+uv sync --locked
+BSA_DATA_DIR="$HOME/dev/behavioral-signal-analysis/data" \
+  BSA_LISTEN_HOST=127.0.0.1 PORT=8090 BSA_DASHBOARD_PASSWORD=local-preview \
+  uv run --no-sync python -m behavioral_signal_analysis.hosted_dashboard
+```
+
+Open http://127.0.0.1:8090/ and sign in as `research` with `local-preview`.
+Run `uv run --no-sync pytest` from the same checkout.
+
+The research pilot is in draft. For a technical rehearsal, use a disposable
+directory and check that the external recorder captures both tones and the
+spoken questions. The macOS runner uses Tkinter, `say`, and `afplay`.
+Use the same seed and voice for all three sessions so that the question sets
+stay reproducible and nonrecurring questions stay distinct across sessions.
+
+```bash
+uv run --no-sync python -m behavioral_signal_analysis.question_runner \
+  /tmp/bsa-interview-rehearsal 1 --seed 12345
+```
+
+Keep the condition mapping, media, and annotations private. Wait for the
+protocol lock before beginning experimental recordings.

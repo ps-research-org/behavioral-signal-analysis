@@ -1,0 +1,28 @@
+{
+  "id": "deception_pilot_001",
+  "title": "Behavioral Indicators of Intentional Deception",
+  "status": "Draft protocol",
+  "version": "1.0-draft",
+  "initiated": null,
+  "participant_count": 1,
+  "sessions": 3,
+  "questions_per_category": 7,
+  "baseline_seconds": 15,
+  "recovery_seconds": 5,
+  "keyboard_exclusion_seconds": 0.5,
+  "minimum_features": 8,
+  "minimum_calibration_values": 2,
+  "threshold": 1.5,
+  "features": {
+    "response_latency": {"unit": "seconds", "floor": 0.1},
+    "disfluency_rate": {"unit": "disfluencies per 100 words", "floor": 1.0},
+    "pause_ratio": {"unit": "fraction of speech span", "floor": 0.02},
+    "vocal_pitch": {"unit": "median F0 in Hz", "floor": 5.0},
+    "speech_rate": {"unit": "words per minute", "floor": 5.0},
+    "gaze_deviation": {"unit": "fraction of tracked frames", "floor": 0.02},
+    "blink_rate": {"unit": "blinks per minute", "floor": 2.0},
+    "facial_activity": {"unit": "mean absolute frame-to-frame activation change per second", "floor": 0.02},
+    "head_movement": {"unit": "degrees per second", "floor": 1.0},
+    "body_movement": {"unit": "shoulder widths per second", "floor": 0.02}
+  }
+}

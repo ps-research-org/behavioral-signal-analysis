@@ -29,3 +29,8 @@ data/source_videos/*
 
 # Databricks local state
 .databricks/
+
+# Experiment recordings, transcripts, labels, features, and results stay local.
+src/videos/experiments/*/*
+!src/videos/experiments/*/README.md
+!src/videos/experiments/*/PREREGISTRATION.md
