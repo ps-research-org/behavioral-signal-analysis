@@ -147,3 +147,21 @@ uv run --no-sync python -m behavioral_signal_analysis.question_runner \
 
 Keep the condition mapping, media, and annotations private. Wait for the
 protocol lock before beginning experimental recordings.
+
+### React session review
+
+Build the frontend once with `(cd frontend && npm ci && npm run build)`.
+Use FFmpeg to generate a short local test clip. It contains color patterns
+and the response transcripts are synthetic fixture text.
+
+```bash
+mkdir -p data/synthetic_review
+ffmpeg -f lavfi -i 'testsrc2=size=640x360:rate=24:duration=12' \
+  -c:v libx264 -pix_fmt yuv420p -movflags +faststart data/synthetic_review/synthetic.mp4
+export BSA_SYNTHETIC_REVIEW_DIR="$PWD/data/synthetic_review"
+```
+
+Start the local dashboard with the settings above, then open the synthetic
+session review from the pilot page. Corrections persist in the fixture
+directory's SQLite database. The preview endpoints are enabled only when
+`BSA_SYNTHETIC_REVIEW_DIR` is set.

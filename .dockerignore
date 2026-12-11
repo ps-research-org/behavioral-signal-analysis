@@ -10,3 +10,6 @@ data/
 .ruff_cache/
 *.db
 *.sqlite*
+frontend/node_modules/
+**/review_assets/
+src/videos/

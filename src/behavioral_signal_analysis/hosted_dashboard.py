@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .research_pages import EXPERIMENT_LIST, EXPERIMENT_PATH, OVERVIEW, PILOT
+from .session_review import REVIEW_PATH, fixture_directory, post_review, route_review
 from .signal_dashboard import (
     DATA_ROOT, PAGE, PROCESSED_SUBJECTS_DIR, _DashboardHandler, load_dashboard_data,
 )
@@ -101,16 +102,25 @@ class HostedHandler(_DashboardHandler):
     def do_GET(self) -> None: self._route()
     def do_HEAD(self) -> None: self._route(head=True)
 
+    def do_POST(self) -> None:
+        if self._authorize():
+            post_review(self, urlparse(self.path).path)
+
     def _route(self, *, head=False) -> None:
         parsed=urlparse(self.path); route=parsed.path
         if route=='/health':
             self._reply(200,b'{"status":"ok"}','application/json',head=head); return
         if not self._authorize(head=head): return
+        if route_review(self, route, head=head):
+            return
         if route=='/favicon.ico':
             self._reply(204,b'','image/x-icon',head=head); return
         research_pages = {'/': OVERVIEW, '/experiments': EXPERIMENT_LIST, EXPERIMENT_PATH: PILOT}
         if route in research_pages:
-            page = simple_page(research_pages[route])
+            content = research_pages[route]
+            if route == EXPERIMENT_PATH and fixture_directory() is not None:
+                content += f'<section><a href="{REVIEW_PATH}">Open synthetic session review</a></section>'
+            page = simple_page(content)
             self._reply(200, page.encode(), 'text/html; charset=utf-8', head=head)
             return
         entries=catalog()

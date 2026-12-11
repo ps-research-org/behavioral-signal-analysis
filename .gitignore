@@ -34,3 +34,7 @@ data/source_videos/*
 src/videos/experiments/*/*
 !src/videos/experiments/*/README.md
 !src/videos/experiments/*/PREREGISTRATION.md
+
+# Generated React assets
+frontend/node_modules/
+src/behavioral_signal_analysis/review_assets/
