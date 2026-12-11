@@ -11,30 +11,100 @@ from tempfile import TemporaryDirectory
 from ..algorithms.behavioral_deviation import CONFIG
 from .narration import DEFAULT_SPEED, DEFAULT_VOICE, PREVIEW_TEXT, Narrator
 
+QUESTION_BANK_VERSION = "everyday-v2"
+
 CATEGORIES = {
-    "facts": ("bag", "desk", "kitchen", "coat", "phone", "shoes", "bicycle", "bookshelf"),
-    "preferences": ("meal", "music", "season", "sport", "movie", "game", "dessert", "weather"),
-    "memories": ("walk", "meal", "class", "trip", "game", "conversation", "book", "project"),
-    "engagement": ("hobby", "skill", "gift", "goal", "story", "song", "achievement", "tradition"),
-}
-FRAMES = {
-    "facts": ("When did you last use your {}?", "What color do you associate with your {}?",
-              "Where do you usually keep items associated with your {}?"),
-    "preferences": ("Describe one quality you look for in a favorite {}.",
-                    "What is an example of a {} you would choose?",
-                    "What is something you dislike about one type of {}?"),
-    "memories": ("Describe a recent {} you remember.", "Recall a detail from a past {}.",
-                 "Describe how a memorable {} began."),
-    "engagement": ("Describe a {} that made you proud or happy.",
-                   "Describe a positive surprise involving a {}.",
-                   "What makes a {} personally meaningful to you?"),
+    "facts": (
+        "What did you last eat?",
+        "What are you wearing on your feet right now?",
+        "How many lights are on in the room right now?",
+        "What did you last drink?",
+        "What color is the top you are wearing?",
+        "Which hand do you usually write with?",
+        "Are you sitting or standing right now?",
+        "Is it light or dark outside right now?",
+        "What is directly in front of you right now?",
+        "What day of the week is it today?",
+        "What kind of device are you using for this interview?",
+        "What color is the wall or surface nearest to you?",
+        "What room are you in?",
+        "Are you wearing headphones right now?",
+        "What is one object you can see to your left?",
+        "What month is it right now?",
+        "How did you get to where you are sitting or standing?",
+        "What is one sound you can hear right now?",
+        "Is the room warmer or cooler than you would like?",
+    ),
+    "preferences": (
+        "Would you rather have a sweet snack or a salty snack?",
+        "What is one meal you would happily eat again?",
+        "What drink would you choose right now if you could have anything?",
+        "Do you prefer cool weather or warm weather?",
+        "Would you rather spend free time indoors or outdoors?",
+        "Do you prefer bright lighting or dim lighting when relaxing?",
+        "What type of music do you like, if any?",
+        "Do you prefer cooking at home or getting food elsewhere?",
+        "What is one color you would choose for a shirt?",
+        "Do you prefer mornings or evenings?",
+        "Would you rather watch something funny or something dramatic?",
+        "Do you like a quiet room or some background sound?",
+        "What is a snack you would choose at a store?",
+        "Do you prefer showers that are hot or just warm?",
+        "Would you rather take a walk or sit somewhere comfortable?",
+        "Which season do you enjoy most?",
+        "What style of shoes do you find most comfortable?",
+        "Would you rather listen to an audiobook or read the same book?",
+        "What is one topping you like or would leave off a pizza?",
+    ),
+    "memories": (
+        "What is the most recent thing you did before sitting down for this interview?",
+        "Where were you when you last had something to eat?",
+        "What is one thing you remember seeing when you woke up today?",
+        "What is the last room you were in before this one?",
+        "Describe one thing you did to get ready today.",
+        "What is one thing you remember doing yesterday?",
+        "Describe the last thing you remember picking up.",
+        "What is one sound you remember hearing earlier today?",
+        "What were you doing the last time you checked the time?",
+        "What is one thing you remember seeing on a screen today?",
+        "Describe the last time you went from one room to another.",
+        "What do you remember about your last drink of water?",
+        "What is the last item of clothing you put on?",
+        "Describe something you remember looking at just before this interview.",
+        "What do you remember doing the last time you were in the kitchen?",
+        "What is one thing you can recall about your last meal?",
+        "What is one thing you remember touching this morning?",
+        "What do you remember doing the last time you opened a door?",
+        "Describe what you did to settle into your current spot.",
+    ),
+    "engagement": (
+        "What is one small thing that usually makes your day better?",
+        "What is something you usually look forward to after a busy day?",
+        "Name one activity you find relaxing.",
+        "What is one food you find comforting?",
+        "What kind of weather tends to put you in a good mood?",
+        "What is one thing you like about where you are right now?",
+        "What is something you enjoy doing when you have a few minutes free?",
+        "What is a sound you enjoy hearing?",
+        "What is one thing you are looking forward to today or tomorrow?",
+        "What is one familiar place where you feel comfortable?",
+        "Name one simple thing that makes a room feel welcoming to you.",
+        "What is one small task that feels satisfying when you finish it?",
+        "What is a kind of joke or funny situation you tend to enjoy?",
+        "What is a smell you like?",
+        "What is something you would enjoy doing on a day off?",
+        "What is one ordinary object you would miss if it were gone?",
+        "What is something that helps you unwind?",
+        "What is one thing you like about a meal you eat regularly?",
+        "What is one kind of scenery you enjoy looking at?",
+    ),
 }
 COGNITIVE = (
     lambda rng: f"What is {rng.randrange(14, 39)} plus {rng.randrange(13, 39)}?",
     lambda rng: f"Spell {rng.choice(('garden', 'market', 'pencil', 'planet', 'silver'))} backwards.",
     lambda rng: "Repeat these numbers in reverse order: " + ", ".join(
         str(n) for n in rng.sample(range(1, 10), 4)),
-    lambda rng: f"Name the capital of {rng.choice(('France', 'Italy', 'Spain', 'Greece', 'Japan'))}.",
+    lambda rng: f"How many days are there in {rng.randrange(2, 9)} weeks?",
     lambda rng: f"Name three kinds of {rng.choice(('fruit', 'tree', 'bird', 'fish', 'flower'))}.",
     lambda rng: f"How many {rng.choice(('centimeters are in', 'millimeters are in'))}"
                 f" {rng.randrange(2, 10)} meters?",
@@ -50,8 +120,8 @@ def question_sets(seed: int) -> list[list[dict]]:
     rng = random.Random(seed)
     sessions = [[] for _ in range(CONFIG["sessions"])]
     count = CONFIG["questions_per_category"]
-    for category, subjects in CATEGORIES.items():
-        bank = [template.format(subject) for template in FRAMES[category] for subject in subjects]
+    for category, prompts in CATEGORIES.items():
+        bank = list(prompts)
         repeated = bank.pop(0)
         rng.shuffle(bank)
         for session in sessions:
@@ -165,7 +235,8 @@ def play_session(directory, seed, questions, commands, settings) -> None:
         for folder in ("media", "annotations", "analysis"):
             (directory / folder).mkdir(exist_ok=True)
         (protocol / "questions.json").write_text(json.dumps(
-            {"seed": seed, "voice": settings["voice"], "narration": settings, "questions": questions}, indent=2), encoding="utf-8")
+            {"seed": seed, "voice": settings["voice"], "narration": settings,
+             "question_bank_version": QUESTION_BANK_VERSION, "questions": questions}, indent=2), encoding="utf-8")
         annotations = [
             {"response_id": f"{session_id}:{row['id']}", "intent": None, "accuracy": None,
              "transcript": None, "truthful_answer": None, "usable": None,
